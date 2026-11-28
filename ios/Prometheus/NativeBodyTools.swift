@@ -6,7 +6,6 @@ enum BodyTool: String, Identifiable {
     case sleep = "Log sleep"
     case steps = "Log steps"
     case review = "Sunday review"
-    case history = "Lifting history"
     var id: Self { self }
 }
 
@@ -36,14 +35,25 @@ struct BodyToolView: View {
     private var sunday: String { BodyDate.reviewSunday(today) }
 
     var body: some View {
+        Group {
+            if tool == .steps { stepsForm }
+            else { standardForm }
+        }
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            day = BodyDate.date(today) ?? Date()
+            loadFields()
+        }
+    }
+
+    private var standardForm: some View {
         NavigationStack {
             Form {
                 switch tool {
                 case .weight: weightForm
                 case .sleep: sleepForm
-                case .steps: stepsForm
+                case .steps: EmptyView()
                 case .review: reviewForm
-                case .history: history
                 }
             }
             .scrollContentBackground(.hidden)
@@ -52,11 +62,6 @@ struct BodyToolView: View {
             .navigationTitle(tool.rawValue)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
-        }
-        .presentationDragIndicator(.visible)
-        .onAppear {
-            day = BodyDate.date(today) ?? Date()
-            loadFields()
         }
     }
 
@@ -159,19 +164,42 @@ struct BodyToolView: View {
     }
 
     private var stepsForm: some View {
-        Section {
-            datePicker
-            if let target = log.currentTarget(key) { LabeledContent("Target", value: target.formatted()) }
-            TextField("Steps", text: $number).keyboardType(.numberPad)
-            Button("Save steps") {
-                if let value = Int(number), log.setNumber(Double(value), field: "steps", on: key) { dismiss() }
-            }.disabled(!(Int(number).map { (0...100_000).contains($0) } ?? false))
+        let target = log.currentTarget(key)
+        let value = Int(number)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("STEPS").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Close", systemImage: "xmark") { dismiss() }
+                    .labelStyle(.iconOnly).frame(width: 44, height: 44).buttonStyle(.plain)
+            }
+            datePicker.font(.prometheusBody)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                TextField("0", text: $number).keyboardType(.numberPad)
+                    .font(.custom("Archivo-PrometheusDisplay", size: 64, relativeTo: .largeTitle))
+                    .accessibilityLabel("Steps")
+                Text("STEPS").font(.prometheusLabel).foregroundStyle(Palette.muted)
+            }.prometheusCard(fill: Palette.bone)
+            if let target, target > 0 {
+                ProgressView(value: min(1, max(0, Double(value ?? 0) / target)))
+                    .tint(Palette.ember)
+                Text("\(target.formatted()) step target").font(.prometheusBody).foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 8)
+            Button {
+                if let value, log.setNumber(Double(value), field: "steps", on: key) { dismiss() }
+            } label: {
+                Text("Save steps").frame(maxWidth: .infinity)
+            }.buttonStyle(PrometheusPill()).disabled(!(value.map { (0...100_000).contains($0) } ?? false))
             if (log.root["steps"] as? [String: Double])?[key] != nil {
                 Button("Clear entry", role: .destructive) {
                     if log.setNumber(nil, field: "steps", on: key) { dismiss() }
-                }
+                }.buttonStyle(.plain).foregroundStyle(Palette.ember)
             }
         }
+        .padding(16).padding(.top, 10).foregroundStyle(Palette.ink)
+        .presentationBackground(Palette.paper)
+        .presentationDetents([.height(380), .large])
     }
 
     private var reviewForm: some View {
@@ -221,26 +249,6 @@ struct BodyToolView: View {
         }
     }
 
-    private var history: some View {
-        Section {
-            LabeledContent("Lifting days this week", value: "\(log.liftDays(in: days))")
-            ForEach(Array(log.workouts.reversed().enumerated()), id: \.offset) { _, raw in
-                if let run = log.decode(raw, as: NativeRun.self), run.endedAt != nil {
-                    DisclosureGroup {
-                        ForEach(Array(run.ex.enumerated()), id: \.offset) { _, exercise in
-                            LabeledContent(exercise.name, value: exercise.sets.filter(\.done).map { "\($0.w.formatted()) × \($0.r)" }.joined(separator: ", "))
-                        }
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(run.name)
-                            Text(run.day).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     private var datePicker: some View {
         DatePicker("Date", selection: $day, in: ...Date(), displayedComponents: .date)
             .onChange(of: day) { _, _ in loadFields() }
@@ -275,7 +283,6 @@ struct BodyToolView: View {
             number = (saved?["stepTarget"] as? Int).map { String($0) } ?? ""
             knee = saved?["knee"] as? String ?? ""
             notes = saved?["notes"] as? String ?? ""
-        case .history: break
         }
     }
 }

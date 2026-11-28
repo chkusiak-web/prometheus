@@ -64,7 +64,7 @@ struct NativeHeroView: View {
 
     private var questEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
-                Text("Weekly Hero Quest").font(.headline)
+                Text("Weekly Hero Quest").font(.prometheusHeadline)
                 TextField("Quest", text: $questName)
                 TextField("Reward", text: $reward)
                 Button("Save quest") {
@@ -98,7 +98,7 @@ struct NativeHeroView: View {
     private var goalsPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Long-term goals").font(.headline)
+                    Text("Long-term goals").font(.prometheusHeadline)
                     Spacer()
                     Button("Add goal") { edit(nil) }.buttonStyle(PrometheusPill())
                 }
@@ -106,7 +106,7 @@ struct NativeHeroView: View {
                     HStack {
                         VStack(alignment: .leading) {
                             Text(item["name"] as? String ?? "Goal").bold()
-                            Text("\(item["freq"] as? Int ?? 1) times a week").font(.caption)
+                            Text("\(item["freq"] as? Int ?? 1) times a week").font(.prometheusCaption)
                         }
                         Spacer()
                         Button("Plan", systemImage: "plus") { planGoal(item) }.labelStyle(.iconOnly)
@@ -154,7 +154,7 @@ struct NativeHeroView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Overall").font(.prometheusLabel).foregroundStyle(Palette.stone)
                         Text("\(delta >= 0 ? "+" : "")\(delta)% vs last week")
-                            .font(.caption.bold()).foregroundStyle(delta < 0 ? Palette.ember : Color(red: 0.35, green: 0.82, blue: 0.62))
+                            .font(.prometheusCaption.bold()).foregroundStyle(delta < 0 ? Palette.ember : Color(red: 0.35, green: 0.82, blue: 0.62))
                     }.padding(.top, 5)
                     Spacer()
                 }
