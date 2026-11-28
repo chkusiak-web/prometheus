@@ -68,6 +68,9 @@ private enum Catalog {
 }
 
 struct NativeFoodView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var entering = false
+    @State private var editingTargets = false
     let log: NativeLog
     @State private var query = ""
     @State private var basics: [CatalogFood] = []
@@ -102,68 +105,71 @@ struct NativeFoodView: View {
             .sorted { $0.name.count < $1.name.count }
     }
 
+    private let meals = ["Breakfast", "Lunch", "Dinner", "Snack"]
+    private var todayEntries: [[String: Any]] { log.food[BodyDate.today] ?? [] }
+    private var remaining: Int { log.foodTarget - log.caloriesToday }
+    private var macroTargets: [String: Int] {
+        log.root["macroTargets"] as? [String: Int] ?? ["p": 40, "c": 30, "f": 30]
+    }
+
+    private var mealTargets: [String: Int] {
+        log.root["mealTargets"] as? [String: Int] ?? ["Breakfast": 500, "Lunch": 700, "Dinner": 900, "Snack": 300]
+    }
+
+    private func entries(for meal: String) -> [[String: Any]] {
+        todayEntries.filter { ($0["meal"] as? String ?? "Snack").caseInsensitiveCompare(meal) == .orderedSame }
+    }
+
+    private func calories(in entries: [[String: Any]]) -> Int {
+        entries.reduce(0) { $0 + ($1["kcal"] as? Int ?? 0) }
+    }
+
+    private func caloriesLeft(for meal: String) -> Int {
+        let values = meals.map { min(10_000, max(0, mealTargets[$0] ?? 0)) }
+        let total = values.reduce(0, +)
+        guard total > 0, let index = meals.firstIndex(of: meal) else { return 0 }
+        let share = Double(values[index]) / Double(total)
+        return Int((share * Double(log.foodTarget)).rounded()) - calories(in: entries(for: meal))
+    }
+
     var body: some View {
-        List {
-            Section {
-                Picker("Meal", selection: $meal) {
-                    ForEach(["Breakfast", "Lunch", "Dinner", "Snack"], id: \.self) { Text($0) }
-                }
-                HStack {
-                    TextField("Food or barcode", text: $query)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("Scan", systemImage: "barcode.viewfinder") { scanning = true }
-                        .labelStyle(.iconOnly).accessibilityLabel("Scan barcode")
-                }
-                Button("Quick add calories") { quickAdd = true }
-            } header: { Text("\(log.caloriesToday) / \(log.foodTarget) kcal today") }
-            if let message { Text(message).font(.footnote) }
-            if loading { ProgressView("Searching foods") }
-            if !recent.isEmpty {
-                Section("Recent") {
-                    ForEach(Array(recent.enumerated()), id: \.offset) { _, entry in
-                        Button {
-                            var item = entry
-                            item["id"] = UUID().uuidString
-                            item["meal"] = meal
-                            if log.addFood(item) { message = "Food added." }
-                        } label: {
-                            LabeledContent(entry["name"] as? String ?? "Food", value: "\(entry["kcal"] as? Int ?? 0) kcal")
-                        }
+        VStack(spacing: 12) {
+            HStack {
+                Button(entering ? "Close" : "Body", systemImage: entering ? "xmark" : "chevron.left") {
+                    if entering { entering = false; query = "" }
+                    else { dismiss() }
+                }.buttonStyle(.plain)
+                Spacer()
+                if entering {
+                    Menu {
+                        ForEach(meals, id: \.self) { item in Button(item) { meal = item } }
+                    } label: {
+                        Label(meal, systemImage: "chevron.down").font(.headline)
                     }
+                    Spacer()
+                    let left = caloriesLeft(for: meal)
+                    Text("\(abs(left)) \(left < 0 ? "over" : "left")")
+                        .font(.caption.monospacedDigit()).foregroundStyle(left < 0 ? Palette.ember : Palette.stone)
+                } else {
+                    Button(editingTargets ? "Done" : "Edit targets") { editingTargets.toggle() }.buttonStyle(.plain)
                 }
-            }
-            if !basicResults.isEmpty {
-                Section("Basic foods") {
-                    rows(Array(basicResults.prefix(showAll ? 40 : 4)))
-                    if basicResults.count > 4 {
-                        Button(showAll ? "Show fewer" : "Show more") { showAll.toggle() }
-                    }
-                }
-            }
-            if !products.isEmpty { Section("Branded foods") { rows(products) } }
-            if let entries = log.food[BodyDate.today], !entries.isEmpty {
-                Section("Logged today") {
-                    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                        LabeledContent(entry["name"] as? String ?? "Food", value: "\(entry["kcal"] as? Int ?? 0) kcal")
-                            .swipeActions {
-                                Button("Remove", role: .destructive) {
-                                    guard let id = entry["id"] as? String else { return }
-                                    log.update { root in
-                                        var meals = log.food
-                                        meals[BodyDate.today]?.removeAll { $0["id"] as? String == id }
-                                        root["food"] = meals
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
+            }.frame(minHeight: 44)
+            ScrollView {
+                if entering { entryContent }
+                else { dashboard }
+            }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+            Button {
+                entering.toggle()
+                if !entering { query = "" }
+            } label: {
+                Text(entering ? "Done" : "Log food").frame(maxWidth: .infinity)
+            }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
         }
-        .scrollContentBackground(.hidden)
-        .background(Palette.bone.ignoresSafeArea())
-        .tint(Palette.ink)
-        .navigationTitle("Food")
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Palette.ink.ignoresSafeArea())
+        .foregroundStyle(.white).tint(.white).environment(\.colorScheme, .dark)
+        .toolbar(.hidden, for: .navigationBar)
+        .preferredColorScheme(.dark)
         .task {
             do {
                 async let legacy = Catalog.fetch("foods.json", type: [CatalogFood].self)
@@ -196,15 +202,171 @@ struct NativeFoodView: View {
         }
     }
 
-    private func rows(_ foods: [CatalogFood]) -> some View {
-        ForEach(Array(foods.enumerated()), id: \.offset) { _, item in
-            Button { selection = item } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.name).foregroundStyle(.primary)
-                    Text(item.label).font(.caption).foregroundStyle(.secondary)
+    private var dashboard: some View {
+        let trackedCalories = (0..<7).compactMap { offset -> Int? in
+            guard let entries = log.food[BodyDate.add(BodyDate.today, days: -offset)], !entries.isEmpty else { return nil }
+            return calories(in: entries)
+        }
+        let average = trackedCalories.isEmpty ? 0 : trackedCalories.reduce(0, +) / trackedCalories.count
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .bottom) {
+                Text("FOOD").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+                Spacer()
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(abs(remaining).formatted())
+                        .font(.system(size: 49, weight: .black).width(.condensed))
+                        .foregroundStyle(remaining < 0 ? Palette.ember : .white)
+                    Text("kcal \(remaining < 0 ? "over" : "left") · \(log.foodTarget.formatted()) target")
+                        .font(.caption).foregroundStyle(Palette.stone)
                 }
             }
+            HStack(spacing: 8) {
+                macro("Protein", key: "p", kcalPerGram: 4)
+                macro("Carbs", key: "c", kcalPerGram: 4)
+                macro("Fat", key: "f", kcalPerGram: 9)
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                Text("7-DAY AVERAGE").font(.prometheusLabel).foregroundStyle(Palette.stone)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(trackedCalories.isEmpty ? "–" : average.formatted()).font(.prometheusTitle)
+                    Text("/ \(log.foodTarget.formatted()) kcal").font(.subheadline).foregroundStyle(Palette.stone)
+                }
+                ProgressView(value: min(1, Double(average) / Double(log.foodTarget)))
+                    .tint(average > log.foodTarget ? Palette.ember : .white)
+            }.prometheusCard(fill: Palette.charcoal)
+            ForEach(meals, id: \.self) { group in
+                let entries = entries(for: group)
+                let left = caloriesLeft(for: group)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Button { meal = group; entering = true } label: { Label(group, systemImage: "plus.circle") }
+                            .buttonStyle(.plain).font(.headline)
+                        Spacer()
+                        if editingTargets {
+                            Stepper("\(mealTargets[group] ?? 0) kcal", value: Binding(get: {
+                                min(10_000, max(0, mealTargets[group] ?? 0))
+                            }, set: { value in
+                                var targets = mealTargets
+                                targets[group] = value
+                                guard targets.values.contains(where: { $0 > 0 }) else { return }
+                                log.update { $0["mealTargets"] = targets }
+                            }), in: 0...10_000, step: 50)
+                            .font(.caption)
+                        } else {
+                            Text("\(calories(in: entries)) kcal · \(abs(left)) \(left < 0 ? "over" : "left")")
+                                .font(.caption).foregroundStyle(left < 0 ? Palette.ember : Palette.stone)
+                        }
+                    }
+                    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                        HStack {
+                            Text(entry["name"] as? String ?? "Food").font(.subheadline)
+                            Spacer()
+                            Text("\(entry["kcal"] as? Int ?? 0)").font(.caption.monospacedDigit()).foregroundStyle(Palette.stone)
+                            if let id = entry["id"] as? String {
+                                Button("Remove \(entry["name"] as? String ?? "food")", systemImage: "xmark") {
+                                    log.update { root in
+                                        var food = log.food
+                                        food[BodyDate.today]?.removeAll { $0["id"] as? String == id }
+                                        root["food"] = food
+                                    }
+                                }.labelStyle(.iconOnly).buttonStyle(.plain).frame(minWidth: 30, minHeight: 35)
+                            }
+                        }
+                    }
+                }.prometheusCard(fill: Palette.charcoal)
+            }
         }
+    }
+
+    private func macro(_ name: String, key: String, kcalPerGram: Double) -> some View {
+        let value = todayEntries.reduce(0.0) { $0 + ($1[key] as? Double ?? 0) }
+        let share = min(100, max(0, macroTargets[key] ?? 0))
+        let target = Double(log.foodTarget * share) / (100 * kcalPerGram)
+        return VStack(spacing: 5) {
+            ZStack {
+                Circle().strokeBorder(Palette.ink, lineWidth: 4)
+                Circle().trim(from: 0, to: target > 0 ? min(1, max(0, value / target)) : 0)
+                    .stroke(value > target ? Palette.ember : .white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90)).padding(2)
+                Text(value.formatted(.number.precision(.fractionLength(0))) + "g").font(.caption.bold())
+            }.frame(width: 50, height: 50)
+            Text(name.uppercased()).font(.prometheusLabel)
+            if editingTargets {
+                Stepper("\(share)%", value: Binding(get: { share }, set: { value in
+                    var targets = macroTargets
+                    guard let other = ["p", "c", "f"].filter({ $0 != key }).max(by: {
+                        (targets[$0] ?? 0) < (targets[$1] ?? 0)
+                    }) else { return }
+                    let adjusted = (targets[other] ?? 0) - (value - share)
+                    guard (0...100).contains(adjusted) else { return }
+                    targets[key] = value
+                    targets[other] = adjusted
+                    log.update { $0["macroTargets"] = targets }
+                }), in: 0...100, step: 5)
+                    .labelsHidden().accessibilityLabel("\(name) target").accessibilityValue("\(share) percent")
+                Text("\(share)%").font(.caption)
+            } else {
+                Text("of \(target.formatted(.number.precision(.fractionLength(0))))g")
+                    .font(.caption2).foregroundStyle(Palette.stone)
+            }
+        }.frame(maxWidth: .infinity).padding(.vertical, 10).background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 15))
+    }
+
+    private var entryContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField("Search foods or barcode", text: $query)
+                    .font(.title3.weight(.semibold)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Scan", systemImage: "barcode.viewfinder") { scanning = true }
+                    .labelStyle(.iconOnly).frame(width: 44, height: 44).accessibilityLabel("Scan barcode")
+            }.padding(.horizontal, 12).background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 14))
+            Button("Quick add calories") { quickAdd = true }
+                .buttonStyle(.plain).font(.subheadline.bold()).foregroundStyle(Palette.stone)
+            if let message { Text(message).font(.footnote).foregroundStyle(Palette.stone) }
+            if loading { ProgressView("Searching foods") }
+            if !recent.isEmpty {
+                Text("RECENT").font(.prometheusLabel).foregroundStyle(Palette.stone)
+                ForEach(Array(recent.enumerated()), id: \.offset) { _, entry in
+                    Button {
+                        var item = entry
+                        item["id"] = UUID().uuidString
+                        item["meal"] = meal
+                        if log.addFood(item) { message = "Food added." }
+                    } label: {
+                        foodRow(entry["name"] as? String ?? "Food", detail: "\(entry["kcal"] as? Int ?? 0) kcal", icon: "plus")
+                    }.buttonStyle(.plain)
+                }
+            }
+            if !basicResults.isEmpty {
+                Text("BASIC FOODS").font(.prometheusLabel).foregroundStyle(Palette.stone)
+                rows(Array(basicResults.prefix(showAll ? 40 : 4)))
+                if basicResults.count > 4 {
+                    Button(showAll ? "Show fewer" : "Show more") { showAll.toggle() }
+                }
+            }
+            if !products.isEmpty {
+                Text("BRANDED FOODS").font(.prometheusLabel).foregroundStyle(Palette.stone)
+                rows(products)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func rows(_ foods: [CatalogFood]) -> some View {
+        ForEach(Array(foods.enumerated()), id: \.offset) { _, item in
+            Button { selection = item } label: { foodRow(item.name, detail: item.label, icon: "chevron.right") }
+                .buttonStyle(.plain)
+        }
+    }
+
+    private func foodRow(_ name: String, detail: String, icon: String) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.headline)
+                Text(detail).font(.caption).foregroundStyle(Palette.stone)
+            }
+            Spacer()
+            Image(systemName: icon).font(.caption).foregroundStyle(Palette.stone)
+        }.prometheusCard(fill: Palette.charcoal)
     }
 
     private func search() async {
@@ -263,31 +425,48 @@ private struct FoodPortion: View {
     private var energy: Int { valid ? Int((food.kcal * amount / 100).rounded()) : 0 }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section(food.name) {
-                    Text(food.label)
-                    TextField("Quantity", text: $quantity).keyboardType(.decimalPad)
-                    Picker("Unit", selection: Binding(get: { unit }, set: { next in
-                        if valid { quantity = (amount / food.units[next].1).formatted(.number.grouping(.never).precision(.fractionLength(0...4))) }
-                        unit = next
-                    })) {
-                        ForEach(food.units.indices, id: \.self) { Text(food.units[$0].0).tag($0) }
-                    }
-                    LabeledContent("Calories", value: "\(energy) kcal")
-                    Button("Add to \(meal)") {
-                        var entry: [String: Any] = ["id": UUID().uuidString, "name": food.name, "meal": meal, "kcal": energy,
-                            "p": food.protein * amount / 100, "c": food.carbs * amount / 100, "f": food.fat * amount / 100]
-                        entry[food.milliliters == nil ? "grams" : "milliliters"] = amount
-                        if log.addFood(entry) { dismiss() }
-                    }.disabled(!valid)
-                }
-            }.scrollContentBackground(.hidden)
-                .background(Palette.bone.ignoresSafeArea())
-                .tint(Palette.ink)
-                .navigationTitle("Portion").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Button("Back", systemImage: "chevron.left") { dismiss() }.buttonStyle(.plain)
+                Spacer()
+                Text(meal.uppercased()).font(.prometheusLabel)
+            }.frame(minHeight: 44)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(food.name.uppercased()).font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+                    Text("\(energy) kcal").font(.system(size: 47, weight: .black).width(.condensed))
+                    HStack(spacing: 16) {
+                        Text("P \(grams(food.protein))g")
+                        Text("C \(grams(food.carbs))g")
+                        Text("F \(grams(food.fat))g")
+                    }.font(.subheadline.monospacedDigit()).foregroundStyle(Palette.stone)
+                    HStack {
+                        TextField("Quantity", text: $quantity).keyboardType(.decimalPad)
+                            .font(.title2.monospacedDigit()).accessibilityLabel("Quantity")
+                        Picker("Unit", selection: Binding(get: { unit }, set: { next in
+                            if valid { quantity = (amount / food.units[next].1).formatted(.number.grouping(.never).precision(.fractionLength(0...4))) }
+                            unit = next
+                        })) {
+                            ForEach(food.units.indices, id: \.self) { Text(food.units[$0].0).tag($0) }
+                        }
+                    }.prometheusCard(fill: Palette.charcoal)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.scrollDismissesKeyboard(.interactively)
+            Button {
+                var entry: [String: Any] = ["id": UUID().uuidString, "name": food.name, "meal": meal, "kcal": energy,
+                    "p": food.protein * amount / 100, "c": food.carbs * amount / 100, "f": food.fat * amount / 100]
+                entry[food.milliliters == nil ? "grams" : "milliliters"] = amount
+                if log.addFood(entry) { dismiss() }
+            } label: {
+                Text("Add to \(meal)").frame(maxWidth: .infinity)
+            }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink)).disabled(!valid).opacity(valid ? 1 : 0.5)
         }
+        .padding(16).foregroundStyle(.white).tint(.white)
+        .background(Palette.ink.ignoresSafeArea()).environment(\.colorScheme, .dark)
+    }
+
+    private func grams(_ perHundred: Double) -> String {
+        (valid ? perHundred * amount / 100 : 0).formatted(.number.precision(.fractionLength(0...1)))
     }
 }
 
@@ -301,17 +480,31 @@ private struct QuickFood: View {
     private var energy: Int? { Int(calories).flatMap { (0...100_000).contains($0) ? $0 : nil } }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                TextField("Food name", text: $name)
-                TextField("Calories", text: $calories).keyboardType(.numberPad)
-                Button("Add to \(meal)") {
-                    guard let energy else { return }
-                    if log.addFood(["id": UUID().uuidString, "name": name.isEmpty ? "Quick Add" : name, "meal": meal, "kcal": energy]) { dismiss() }
-                }.disabled(energy == nil)
-            }.navigationTitle("Quick Add").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-        }.onAppear { name = Catalog.barcode(query) == nil ? query : "" }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Button("Cancel", systemImage: "xmark") { dismiss() }
+                    .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 44, height: 44)
+                Spacer()
+                Text(meal.uppercased()).font(.prometheusLabel).foregroundStyle(Palette.stone)
+            }
+            Text("QUICK ADD").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+            TextField("Food name", text: $name)
+                .prometheusCard(fill: Palette.charcoal)
+            TextField("Calories", text: $calories).keyboardType(.numberPad)
+                .prometheusCard(fill: Palette.charcoal)
+            Spacer(minLength: 8)
+            Button {
+                guard let energy else { return }
+                let food = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if log.addFood(["id": UUID().uuidString, "name": food.isEmpty ? "Quick Add" : food, "meal": meal, "kcal": energy]) { dismiss() }
+            } label: {
+                Text("Add to \(meal)").frame(maxWidth: .infinity)
+            }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
+                .disabled(energy == nil).opacity(energy == nil ? 0.5 : 1)
+        }
+        .padding(16).foregroundStyle(.white).tint(.white)
+        .background(Palette.ink.ignoresSafeArea()).environment(\.colorScheme, .dark)
+        .onAppear { name = Catalog.barcode(query) == nil ? query : "" }
     }
 }
 

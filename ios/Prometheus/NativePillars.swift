@@ -15,40 +15,59 @@ private struct ActivitySheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(item.0).foregroundStyle(Palette.ink)
-                            Text("\(item.1) min").font(.caption).foregroundStyle(Palette.muted)
-                        }
-                        Spacer()
-                        Button("Plan", systemImage: "plus") {
-                            log.addHabit(name: item.0, pillar: pillar, minutes: item.1, tag: tag, value: name, done: false)
-                        }.labelStyle(.iconOnly).accessibilityLabel("Plan \(item.0)")
-                        Button("Done", systemImage: "checkmark") {
-                            complete(item)
-                        }.labelStyle(.iconOnly).accessibilityLabel("Complete \(item.0)")
-                    }.buttonStyle(.bordered)
+        let category = HabitCatalog.current?.cats.first { $0.areas.contains { $0.n == name } }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text((category?.n ?? "Soul quest").uppercased())
+                        .font(.prometheusLabel).foregroundStyle(Palette.muted)
+                    Text(name.uppercased()).font(.prometheusTitle).accessibilityAddTraits(.isHeader)
                 }
-                Section {
-                    TextField("Add your own", text: $custom)
-                    Button("Save activity") {
-                        let nameText = custom.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if log.update({ root in
-                            var values = root[key] as? [String: [String]] ?? [:]
-                            if !(values[name] ?? []).contains(nameText) { values[name, default: []].append(nameText) }
-                            root[key] = values
-                        }) { custom = "" }
-                    }.disabled(custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+                Spacer()
+                Button("Close", systemImage: "xmark") { dismiss() }
+                    .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 44, height: 44)
             }
-            .scrollContentBackground(.hidden).background(Palette.bone)
-            .tint(Palette.ink).navigationTitle(name)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() } } }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                        HStack(spacing: 6) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.0).font(.subheadline.bold())
+                                Text("\(item.1) min").font(.caption).foregroundStyle(Palette.muted)
+                            }
+                            Spacer()
+                            Button("Plan \(item.0)", systemImage: "plus") {
+                                log.addHabit(name: item.0, pillar: pillar, minutes: item.1, tag: tag, value: name, done: false)
+                            }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                            Button("Complete \(item.0)", systemImage: "checkmark.circle") { complete(item) }
+                                .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                        }.buttonStyle(.plain).padding(.horizontal, 12)
+                            .background(Palette.bone, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    HStack {
+                        TextField("Add your own", text: $custom)
+                            .onSubmit(saveCustom)
+                        Button("Add", action: saveCustom).fontWeight(.bold)
+                            .disabled(custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.font(.subheadline).padding(.top, 10).padding(.horizontal, 6)
+                }
+            }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
         }
+        .padding(.horizontal, 16).padding(.top, 23)
+        .foregroundStyle(Palette.ink).tint(Palette.ink)
+        .presentationBackground(Palette.paper)
+        .presentationDetents([.height(478), .large])
         .presentationDragIndicator(.visible)
+    }
+
+    private func saveCustom() {
+        let nameText = custom.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !nameText.isEmpty else { return }
+        if log.update({ root in
+            var values = root[key] as? [String: [String]] ?? [:]
+            if !(values[name] ?? []).contains(nameText) { values[name, default: []].append(nameText) }
+            root[key] = values
+        }) { custom = "" }
     }
 
     private func complete(_ item: (String, Int)) {
@@ -95,7 +114,7 @@ struct NativeMindView: View {
                 ActivitySheet(log: log, name: area, pillar: "mind", templates: templates)
             }
         }
-        .sheet(isPresented: $checkIn) { EmotionCheckIn(log: log, initialCorner: initialCorner) }
+        .fullScreenCover(isPresented: $checkIn) { EmotionCheckIn(log: log, initialCorner: initialCorner) }
     }
 }
 
@@ -109,42 +128,79 @@ private struct EmotionCheckIn: View {
     var initialCorner: HabitCatalog.Corner?
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+        let entries = log.root["checkins"] as? [[String: Any]] ?? []
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
                     if let corner {
-                        Text("Pick a word").font(.prometheusTitle)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 107))], alignment: .leading) {
-                            ForEach(corner.words, id: \.self) { choice in
-                                Button(choice) { word = choice }
-                                    .buttonStyle(PrometheusPill(fill: word == choice ? Palette.ink : Color(hex: corner.color),
-                                                                 ink: word == choice || corner.n == "Spent" ? .white : Palette.ink))
-                                    .accessibilityAddTraits(word == choice ? .isSelected : [])
-                            }
-                        }
-                        Stepper("Stress · \(stress)/5", value: $stress, in: 1...5)
-                        Stepper("Drive · \(drive)/5", value: $drive, in: 1...5)
-                        Button("Save check-in") {
-                            guard let word else { return }
-                            if log.update({ root in
-                                var checkins = root["checkins"] as? [[String: Any]] ?? []
-                                checkins.append(["ts": NativeTraining.now, "day": BodyDate.today,
-                                                 "corner": corner.n, "word": word, "stress": stress, "drive": drive])
-                                root["checkins"] = checkins
-                            }) { dismiss() }
-                        }.buttonStyle(PrometheusPill()).disabled(word == nil)
-                        Button("Change quadrant") { self.corner = nil; word = nil }
+                        Button(corner.n, systemImage: "chevron.left") { self.corner = nil; word = nil }
+                            .font(.subheadline.bold()).buttonStyle(.plain)
                     } else {
-                        Text("How do you feel?").font(.prometheusTitle)
-                        ForEach(HabitCatalog.current?.corners ?? [], id: \.n) { item in
-                            Button(item.n) { corner = item }
-                                .buttonStyle(PrometheusPill(fill: Color(hex: item.color), ink: item.n == "Spent" ? .white : Palette.ink))
+                        Text("CHECK-IN · " + Date.now.formatted(date: .omitted, time: .shortened))
+                            .font(.prometheusLabel).foregroundStyle(Palette.muted)
+                    }
+                    Spacer()
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 44, height: 44)
+                }
+                if let corner {
+                    Text("PICK THE WORD").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+                    let counts = entries.reduce(into: [String: Int]()) { result, entry in
+                        if let value = entry["word"] as? String { result[value, default: 0] += 1 }
+                    }
+                    let ordered = corner.words.enumerated().sorted {
+                        let first = counts[$0.element, default: 0], second = counts[$1.element, default: 0]
+                        return first == second ? $0.offset < $1.offset : first > second
+                    }.map(\.element)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 6)], spacing: 6) {
+                        ForEach(ordered, id: \.self) { choice in
+                            Button { word = choice } label: {
+                                Text(choice).lineLimit(1).minimumScaleFactor(0.68).frame(maxWidth: .infinity)
+                            }.buttonStyle(PrometheusPill(fill: Color(hex: corner.color), ink: corner.n == "Spent" ? .white : Palette.ink))
+                                .overlay { if word == choice { Capsule().strokeBorder(Palette.ink, lineWidth: 2) } }
+                                .accessibilityAddTraits(word == choice ? .isSelected : [])
                         }
                     }
-                }.prometheusCard().padding()
-            }.background(Palette.bone).tint(Palette.ink).navigationTitle("Check in")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-        }.onAppear { corner = initialCorner }
+                    Text("Most-used words come first").font(.caption).foregroundStyle(Palette.muted)
+                        .frame(maxWidth: .infinity)
+                    Stepper("Stress · \(stress)/5", value: $stress, in: 1...5)
+                    Stepper("Drive · \(drive)/5", value: $drive, in: 1...5)
+                    Button {
+                        guard let word else { return }
+                        if log.update({ root in
+                            var checkins = root["checkins"] as? [[String: Any]] ?? []
+                            checkins.append(["ts": NativeTraining.now, "day": BodyDate.today,
+                                             "corner": corner.n, "word": word, "stress": stress, "drive": drive])
+                            root["checkins"] = checkins
+                        }) { dismiss() }
+                    } label: {
+                        Text("Save check-in").frame(maxWidth: .infinity)
+                    }.buttonStyle(PrometheusPill()).disabled(word == nil).opacity(word == nil ? 0.5 : 1)
+                } else {
+                    Text("HOW ARE YOU FEELING?").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+                        ForEach(HabitCatalog.current?.corners ?? [], id: \.n) { item in
+                            Button { corner = item } label: {
+                                Text(item.n).font(.title2.bold())
+                                    .foregroundStyle(item.n == "Spent" ? .white : Palette.ink)
+                                    .frame(maxWidth: .infinity).frame(height: 142)
+                                    .background(Color(hex: item.color), in: RoundedRectangle(cornerRadius: 20))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    HStack {
+                        Text("← Unpleasant")
+                        Spacer()
+                        Text("Pleasant →")
+                    }.font(.prometheusLabel).foregroundStyle(Palette.muted)
+                    if let latest = entries.last?["corner"] as? String {
+                        Text("Last check-in · " + latest).font(.caption).foregroundStyle(Palette.muted)
+                            .frame(maxWidth: .infinity).padding(.top, 14)
+                    }
+                }
+            }.padding(16)
+        }.background(Palette.bone.ignoresSafeArea()).foregroundStyle(Palette.ink)
+            .onAppear { corner = initialCorner }
     }
 }
 
@@ -169,8 +225,14 @@ private struct EmotionRing: View {
                             .init(color: yellow, location: 0.875), .init(color: Color(hex: "#8DBB2E"), location: 1)],
                     center: .center), lineWidth: 7)
                     .frame(width: 160, height: 160)
-                Button("Check in", systemImage: "plus") { choose(nil) }
-                    .buttonStyle(PrometheusPill(fill: entries.isEmpty ? Palette.stone : Color(hex: dominant?.color ?? "#D9D4CC").opacity(0.35), ink: Palette.ink))
+                Button { choose(nil) } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: "plus").font(.title2.weight(.semibold))
+                        Text("Check in").font(.caption.bold())
+                    }.foregroundStyle(.white).frame(width: 90, height: 90)
+                        .background(Palette.ink, in: Circle())
+                        .overlay(Circle().strokeBorder(entries.isEmpty ? Palette.stone : Color(hex: dominant?.color ?? "#D9D4CC"), lineWidth: 3))
+                }.buttonStyle(.plain)
                 ForEach(Array(corners.enumerated()), id: \.offset) { i, corner in
                     let count = today.filter { $0["corner"] as? String == corner.n }.count
                     let left = i % 2 == 0
@@ -200,6 +262,7 @@ struct NativeSoulView: View {
     let log: NativeLog
     @State private var trait: String?
     @State private var triangle = false
+    @State private var skippedQuests: Set<String> = []
 
     var body: some View {
         let traits = ["Order", "Purpose", "Blessing others", "Discipline", "Courage", "Decisive action",
@@ -210,33 +273,32 @@ struct NativeSoulView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("SOUL").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
             let counts = traits.map { name in recent.filter { $0["trait"] as? String == name && $0["done"] as? Bool == true }.count }
-            if !planned.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Today's quests").font(.prometheusLabel)
-                    ForEach(planned.indices, id: \.self) { index in
-                        let quest = planned[index]
-                        let done = quest["done"] as? Bool == true
-                        Button {
-                            guard let id = quest["id"] as? String else { return }
-                            log.updateBlocks(date) { blocks in
-                                guard let match = blocks.firstIndex(where: { $0["id"] as? String == id }) else { return }
-                                blocks[match]["done"] = !done
-                                blocks[match]["doneAt"] = done ? nil : NativeTraining.now
-                            }
-                        } label: {
-                            Label(quest["name"] as? String ?? "Quest", systemImage: done ? "checkmark.circle.fill" : "circle")
-                        }.buttonStyle(.plain)
+            if let quest = planned.first(where: { quest in
+                guard let id = quest["id"] as? String else { return false }
+                return quest["done"] as? Bool != true && !skippedQuests.contains(id)
+            }), let id = quest["id"] as? String {
+                questCard(title: "Today’s quest · " + (quest["trait"] as? String ?? "Soul"),
+                          name: quest["name"] as? String ?? "Quest", done: {
+                    log.updateBlocks(date) { blocks in
+                        guard let match = blocks.firstIndex(where: { $0["id"] as? String == id }) else { return }
+                        blocks[match]["done"] = true
+                        blocks[match]["doneAt"] = NativeTraining.now
                     }
-                }.prometheusCard()
-            }
-            if planned.isEmpty, let weakest = traits.indices.min(by: { counts[$0] < counts[$1] }),
-               let suggestion = HabitCatalog.current?.quests[traits[weakest]]?.first?.last {
-                Button { trait = traits[weakest] } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Today’s quest · \(traits[weakest])").font(.prometheusLabel).foregroundStyle(Palette.muted)
-                        Text(suggestion).font(.headline).foregroundStyle(Palette.ink)
-                    }.prometheusCard()
-                }.buttonStyle(.plain)
+                }, skip: { skippedQuests.insert(id) })
+            } else if planned.isEmpty,
+                      let weakest = traits.indices.filter({ !skippedQuests.contains(traits[$0]) }).min(by: { counts[$0] < counts[$1] }),
+                      let suggestion = HabitCatalog.current?.quests[traits[weakest]]?.first, suggestion.count == 2 {
+                let name = traits[weakest]
+                questCard(title: "Today’s quest · " + name, name: suggestion[1], done: {
+                    log.addHabit(name: suggestion[1], pillar: "soul", minutes: ["S": 15, "M": 30, "L": 60][suggestion[0]] ?? 15,
+                                 tag: "trait", value: name, done: true)
+                }, skip: { skippedQuests.insert(name) })
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("TODAY’S QUESTS").font(.prometheusLabel).foregroundStyle(Color(hex: "#FFB000"))
+                    Text(!planned.isEmpty && planned.allSatisfy { $0["done"] as? Bool == true }
+                         ? "All done. The fire’s fed." : "Nothing else on today.").font(.prometheusTitle)
+                }.prometheusCard(fill: Palette.ink).foregroundStyle(.white)
             }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
@@ -257,8 +319,16 @@ struct NativeSoulView: View {
                 SoulSky(names: traits, selected: Set(log.dayMap[date]?["triangle"] as? [String] ?? []), counts: counts) {
                     trait = $0
                 }
-                .frame(maxWidth: 306).frame(maxWidth: .infinity)
-            }.prometheusCard(fill: Palette.ink)
+                .frame(maxWidth: 302).frame(maxWidth: .infinity)
+                .padding(.top, 2)
+                Spacer(minLength: 10)
+            }
+            .padding(.horizontal, 18).padding(.top, 16)
+            .frame(minHeight: 408, alignment: .top)
+            .background {
+                UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
+                    .fill(Palette.ink).padding(.horizontal, -16).padding(.bottom, -18)
+            }
 
         }
         .sheet(isPresented: Binding(get: { trait != nil }, set: { if !$0 { trait = nil } })) {
@@ -272,6 +342,17 @@ struct NativeSoulView: View {
         }
         .sheet(isPresented: $triangle) { CloseDayView(log: log, triangleOnly: true) }
     }
+    private func questCard(title: String, name: String, done: @escaping () -> Void, skip: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased()).font(.prometheusLabel)
+            Text(name).font(.title2.weight(.black).width(.condensed))
+            HStack {
+                Button("Done", action: done).buttonStyle(PrometheusPill())
+                Button("Skip", action: skip).buttonStyle(PrometheusPill(fill: Palette.ink.opacity(0.12), ink: Palette.ink))
+            }
+        }.prometheusCard(fill: Color(hex: "#FFB000"))
+    }
+
 }
 
 struct CloseDayView: View {
@@ -342,7 +423,7 @@ struct CloseDayView: View {
     }
 }
 
-private extension Color {
+extension Color {
     init(hex: String) {
         let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
         self.init(red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
@@ -366,6 +447,7 @@ private struct Wedge: Shape {
         let scale = min(rect.width, rect.height) / 292
         let inner = 36 * scale
         let outer = (36 + 94 * fraction) * scale
+        guard outer > inner + scale else { return Path() }
         let first = Double(index * 30 - 90) * .pi / 180
         let last = first + .pi / 6
         let gap = 7.6 * scale
@@ -393,12 +475,13 @@ private struct MindWheel: View {
                 let shape = Wedge(index: index, fraction: 1)
                 Button { choose(item.name) } label: {
                     ZStack {
-                        let muted = item.color.opacity(0.20)
-                        shape.fill(muted).overlay(shape.stroke(muted, style: StrokeStyle(lineWidth: 9, lineJoin: .round)))
+                        shape.fill(item.color)
+                            .overlay(shape.stroke(item.color, style: StrokeStyle(lineWidth: 12, lineJoin: .round)))
+                            .compositingGroup().opacity(0.20)
                         if item.count > 0 {
-                            let progress = Wedge(index: index, fraction: sqrt(min(1, Double(item.count) / Double(item.goal))))
+                            let progress = Wedge(index: index, fraction: sqrt(min(1, Double(item.count) / Double(max(1, item.goal)))))
                             progress.fill(item.color)
-                                .overlay(progress.stroke(item.color, style: StrokeStyle(lineWidth: 9, lineJoin: .round)))
+                                .overlay(progress.stroke(item.color, style: StrokeStyle(lineWidth: 12, lineJoin: .round)))
                         }
                     }.contentShape(shape)
                 }

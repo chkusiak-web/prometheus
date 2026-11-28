@@ -40,6 +40,11 @@ final class NativeLog {
 
     var food: [String: [[String: Any]]] { root["food"] as? [String: [[String: Any]]] ?? [:] }
     var workouts: [[String: Any]] { root["workouts"] as? [[String: Any]] ?? [] }
+    var liftingTarget: Int {
+        let plan = root["plan"] as? [String: Any]
+        return min(7, max(1, plan?["workouts"] as? Int ?? 5))
+    }
+
     var foodTarget: Int {
         let plan = root["plan"] as? [String: Any] ?? [:]
         let maint = plan["maint"] as? Double ?? 3150

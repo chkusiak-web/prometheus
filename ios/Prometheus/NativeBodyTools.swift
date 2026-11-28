@@ -74,7 +74,7 @@ struct BodyToolView: View {
         let change = previous.isEmpty ? nil : average.map { previous.reduce(0, +) / Double(previous.count) - $0 }
         let loggingDays = days.filter { day in weights[day] != nil }.count
         let foodDays = days.filter { day in (log.food[day] ?? []).contains { ($0["kcal"] as? Double ?? 0) > 0 } }.count
-        let targetLifts = plan["workouts"] as? Int ?? 4
+        let targetLifts = log.liftingTarget
         return Group {
             if !points.isEmpty {
                 Section("Trend") {
@@ -258,7 +258,7 @@ struct BodyToolView: View {
             let plan = log.root["plan"] as? [String: Any]
             goal = (plan?["goal"] as? Double).map { String($0) } ?? "200"
             pace = (plan?["pace"] as? Double).map { String($0) } ?? "1.5"
-            workouts = min(7, max(1, plan?["workouts"] as? Int ?? 4))
+            workouts = log.liftingTarget
             maintenance = String(plan?["maint"] as? Int ?? 3150)
             calorieFloor = String(plan?["floor"] as? Int ?? 1800)
             smallReward = plan?["small"] as? String ?? "Coffee treat"

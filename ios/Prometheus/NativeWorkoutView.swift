@@ -26,22 +26,18 @@ struct NativeWorkoutView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button("Back") { dismiss() }
-                    .buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
-                Spacer()
-                Button("Schedule", systemImage: "calendar") { showingSchedule = true }
-                    .buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-
-            if let run {
-                List { runner(run) }
-                    .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
-                    .tint(Palette.ink)
+            if let run, !run.ex.isEmpty {
+                runner(run)
             } else {
+                HStack {
+                    Button("Back") { dismiss() }
+                        .buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
+                    Spacer()
+                    Button("Schedule", systemImage: "calendar") { showingSchedule = true }
+                        .buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         templatePicker
@@ -68,8 +64,9 @@ struct NativeWorkoutView: View {
             }
         }
         .foregroundStyle(Palette.ink)
-        .background(Palette.bone.ignoresSafeArea())
+        .background((run == nil ? Palette.bone : Palette.ink).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .preferredColorScheme(run == nil ? .light : .dark)
         .sheet(isPresented: $showingSchedule) { TrainingSchedule(log: log, today: today) }
         .onAppear { run = log.decode(log.root["run"], as: NativeRun.self) }
         .confirmationDialog("Discard this workout?", isPresented: $discard) {
@@ -83,7 +80,15 @@ struct NativeWorkoutView: View {
                     Button(name) {
                         if adding {
                             let kind = NativeTraining.library[name] ?? ExerciseKind(weighted: true)
-                            added.append(.init(name, 3, kind.timed ? 20 : 8, kind.timed ? 30 : 12, timed: kind.timed))
+                            let lift = LiftPrescription(name, 3, kind.timed ? 20 : 8, kind.timed ? 30 : 12, timed: kind.timed)
+                            if var workout = run {
+                                workout.ex.append(NativeTraining.exercise(lift, prior: prior))
+                                workout.cur = workout.ex.count - 1
+                                workout.restUntil = nil
+                                persist(workout)
+                            } else {
+                                added.append(lift)
+                            }
                             adding = false
                         } else { swap(name) }
                     }
@@ -153,53 +158,170 @@ struct NativeWorkoutView: View {
         .prometheusCard()
     }
 
-    @ViewBuilder
     private func runner(_ workout: NativeRun) -> some View {
-        if let end = workout.restUntil {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let left = max(0, Int(ceil((end - context.date.timeIntervalSince1970 * 1000) / 1000)))
-                if left > 0 {
+        let index = min(max(0, workout.cur), workout.ex.count - 1)
+        let exercise = workout.ex[index]
+        let kind = NativeTraining.library[exercise.name] ?? ExerciseKind(weighted: true)
+        let pending = exercise.sets.firstIndex { !$0.done }
+        let canFinish = workout.ex.contains { $0.sets.contains { $0.done && $0.r > 0 } }
+        let muscles = NativeTraining.muscles[exercise.name] ?? []
+        let highlights = Dictionary(uniqueKeysWithValues: muscles.enumerated().map {
+            ($0.element, $0.offset == 0 ? Palette.ember : Palette.ember.opacity(0.55))
+        })
+        return VStack(spacing: 12) {
+            HStack {
+                Menu {
+                    Button("Resume later") { dismiss() }
+                    Button("Discard workout", role: .destructive) { discard = true }
+                } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                }.accessibilityLabel("Workout options")
+                Spacer()
+                VStack(spacing: 3) {
+                    Text(workout.name).font(.prometheusTitle).lineLimit(1).minimumScaleFactor(0.6)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let seconds = max(0, Int(context.date.timeIntervalSince1970 - workout.startedAt / 1000))
+                        Text(clockLabel(seconds)).font(.caption.monospacedDigit()).foregroundStyle(Palette.stone)
+                    }
+                }
+                Spacer()
+                Button("Finish") { finish(workout) }
+                    .buttonStyle(PrometheusPill(fill: Palette.charcoal)).disabled(!canFinish).opacity(canFinish ? 1 : 0.45)
+            }
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(workout.ex.indices, id: \.self) { position in
+                        Button { selectExercise(position, in: workout) } label: {
+                            Capsule().fill(position == index ? .white : workout.ex[position].sets.allSatisfy(\.done) ? Palette.ember : Palette.charcoal)
+                                .frame(minWidth: 18, maxWidth: 32, minHeight: 5, maxHeight: 5)
+                                .frame(height: 32)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .accessibilityLabel("Exercise \(position + 1), \(workout.ex[position].name)")
+                            .accessibilityAddTraits(position == index ? .isSelected : [])
+                    }
+                }
+            }.scrollIndicators(.hidden)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("Rest · \(left) sec").monospacedDigit()
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(exercise.name.uppercased()).font(.prometheusTitle)
+                                .accessibilityAddTraits(.isHeader)
+                            if let previous = prior.reversed().compactMap({ record in
+                                record.ex.first { $0.name == exercise.name }?.sets.last(where: \.done)
+                            }).first {
+                                Text("Last · " + setLabel(previous, kind: kind)).font(.caption).foregroundStyle(Palette.stone)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        HStack(spacing: 3) {
+                            MuscleFigure(back: false, highlights: highlights)
+                            MuscleFigure(back: true, highlights: highlights)
+                        }.frame(width: 90, height: 104).accessibilityHidden(true)
+                    }
+                    ForEach(exercise.sets.indices, id: \.self) { position in
+                        let set = exercise.sets[position]
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("SET \(position + 1)").font(.prometheusLabel)
+                                Spacer()
+                                Text(setLabel(set, kind: kind) + (exercise.perSide == true ? " per side" : ""))
+                                    .monospacedDigit()
+                                if set.done { Image(systemName: "checkmark").foregroundStyle(Color(hex: "#13A06F")) }
+                            }
+                            if position == pending {
+                                if kind.weighted {
+                                    Stepper("Weight · \(set.w.formatted()) lb", value: Binding(get: { set.w }, set: { value in
+                                        change(index, position) { $0.w = value }
+                                    }), in: 0...2000, step: 5)
+                                }
+                                Stepper("\(set.r) \(kind.unit)", value: Binding(get: { set.r }, set: { value in
+                                    change(index, position) { $0.r = value }
+                                }), in: 1...999)
+                            }
+                        }.prometheusCard(fill: Palette.charcoal)
+                    }
+                    HStack {
+                        Button("Swap") { swapSearch = ""; swapIndex = index }.disabled(pending == nil)
                         Spacer()
-                        Button("Skip") {
+                        Button("Rest \(clockLabel(exercise.restSeconds ?? 60))") {
                             var next = workout
-                            next.restUntil = nil
+                            next.restUntil = NativeTraining.now + Double(exercise.restSeconds ?? 60) * 1000
                             persist(next)
                         }
+                        Spacer()
+                        Button("Add", systemImage: "plus") { swapSearch = ""; adding = true }
+                    }.font(.subheadline.bold()).buttonStyle(.plain).padding(.vertical, 8)
+                }
+            }.scrollIndicators(.hidden)
+            Button {
+                if let pending {
+                    change(index, pending, markDone: true) { $0.done = true }
+                } else if index < workout.ex.count - 1 {
+                    selectExercise(index + 1, in: workout)
+                } else {
+                    finish(workout)
+                }
+            } label: {
+                Text(pending.map { "Log set \($0 + 1)" } ?? (index < workout.ex.count - 1 ? "Next" : "Finish workout"))
+                    .frame(maxWidth: .infinity)
+            }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
+                .disabled(pending == nil && index == workout.ex.count - 1 && !canFinish)
+            HStack {
+                Button("Previous exercise", systemImage: "chevron.left") { selectExercise(index - 1, in: workout) }
+                    .disabled(index == 0)
+                Spacer()
+                Button("Next exercise", systemImage: "chevron.right") { selectExercise(index + 1, in: workout) }
+                    .disabled(index == workout.ex.count - 1)
+            }.labelStyle(.iconOnly).buttonStyle(.plain)
+        }
+        .padding(16).foregroundStyle(.white).tint(.white).environment(\.colorScheme, .dark)
+        .overlay {
+            if let end = workout.restUntil {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let left = max(0, Int(ceil((end - context.date.timeIntervalSince1970 * 1000) / 1000)))
+                    if left > 0 {
+                        let duration = max(1, exercise.restSeconds ?? 60)
+                        ZStack {
+                            Palette.ink.ignoresSafeArea()
+                            VStack(spacing: 24) {
+                                Text("REST").font(.prometheusLabel).foregroundStyle(Palette.stone)
+                                ZStack {
+                                    Circle().strokeBorder(Palette.charcoal, lineWidth: 9)
+                                    Circle().trim(from: 0, to: min(1, Double(left) / Double(duration)))
+                                        .stroke(.white, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                                        .rotationEffect(.degrees(-90)).padding(5)
+                                    Text(clockLabel(left)).font(.system(size: 55, weight: .black).monospacedDigit().width(.condensed))
+                                }.frame(width: 200, height: 200).accessibilityLabel("\(left) seconds remaining")
+                                Button("Skip rest") {
+                                    var next = workout
+                                    next.restUntil = nil
+                                    persist(next)
+                                }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
+                            }
+                        }.foregroundStyle(.white)
                     }
                 }
             }
         }
-        ForEach(workout.ex.indices, id: \.self) { index in
-            let exercise = workout.ex[index]
-            let kind = NativeTraining.library[exercise.name] ?? ExerciseKind(weighted: true)
-            Section(exercise.name) {
-                ForEach(exercise.sets.indices, id: \.self) { setIndex in
-                    let set = exercise.sets[setIndex]
-                    if set.done {
-                        LabeledContent("Set \(setIndex + 1)", value: "\(set.w > 0 ? "\(set.w.formatted()) lb × " : "")\(set.r) \(kind.unit) ✓")
-                    } else if exercise.sets.firstIndex(where: { !$0.done }) == setIndex {
-                        if kind.weighted {
-                            Stepper("\(set.w.formatted()) lb", value: Binding(get: { set.w }, set: { value in
-                                change(index, setIndex) { $0.w = value }
-                            }), in: 0...2000, step: 5)
-                        }
-                        Stepper("\(set.r) \(kind.unit)\(exercise.perSide == true ? " per side" : "")",
-                            value: Binding(get: { set.r }, set: { value in change(index, setIndex) { $0.r = value } }), in: 1...999)
-                        Button("Log set \(setIndex + 1)") { change(index, setIndex, markDone: true) { $0.done = true } }
-                    }
-                }
-                if exercise.sets.contains(where: { !$0.done }) {
-                    Button("Swap exercise") { swapSearch = ""; swapIndex = index }
-                }
-            }
-        }
-        Section {
-            Button("Save workout") { finish(workout) }
-                .disabled(!workout.ex.contains { $0.sets.contains { $0.done && $0.r > 0 } })
-            Button("Discard workout", role: .destructive) { discard = true }
-        }
+    }
+
+    private func setLabel(_ set: NativeSet, kind: ExerciseKind) -> String {
+        let weight = kind.weighted ? "\(set.w.formatted()) lb × " : ""
+        return "\(weight)\(set.r) \(kind.unit)"
+    }
+
+    private func clockLabel(_ seconds: Int) -> String {
+        "\(seconds / 60):" + String(format: "%02d", seconds % 60)
+    }
+
+    private func selectExercise(_ index: Int, in workout: NativeRun) {
+        guard workout.ex.indices.contains(index) else { return }
+        var next = workout
+        next.cur = index
+        next.restUntil = nil
+        persist(next)
     }
 
     private func start(_ name: String, lifts: [LiftPrescription], index: Int?) {
@@ -243,7 +365,9 @@ struct NativeWorkoutView: View {
         else {
             next.ex[index].sets = done
             next.ex.insert(replacement, at: index + 1)
+            next.cur = index + 1
         }
+        next.restUntil = nil
         persist(next)
         swapIndex = nil
     }

@@ -69,7 +69,12 @@ private struct PrometheusRootView: View {
                 .frame(maxWidth: .infinity)
             }
             .foregroundStyle(Palette.ink)
-            .background(Palette.bone.ignoresSafeArea())
+            .background(alignment: .top) {
+                if selection == .soul {
+                    Palette.bone.frame(height: 300).ignoresSafeArea(edges: .top)
+                }
+            }
+            .background((selection == .soul ? Palette.ink : Palette.bone).ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
             .toolbar(.hidden, for: .navigationBar)
             .onChange(of: selection) { _, _ in log.reload() }
@@ -81,7 +86,6 @@ private struct PrometheusRootView: View {
                 Button("OK") { log.error = nil }
             } message: { Text(log.error ?? "") }
         }
-        .preferredColorScheme(.light)
     }
 
     @State private var back = false
@@ -266,8 +270,21 @@ private struct PrometheusRootView: View {
         let weight = weights.keys.sorted().last.flatMap { weights[$0] }
         let sleep = days[BodyDate.today]?["sleep"] as? [String: Int]
         let weekly = log.liftDays(in: BodyDate.week(BodyDate.today))
-        let plan = log.root["plan"] as? [String: Any]
-        let liftingTarget = plan?["workouts"] as? Int ?? (log.root["bodyWeek"] == nil ? 4 : 5)
+        let today = BodyDate.today
+        let training = NativeTraining.dates(in: log.root, today: today)
+        let workouts = log.workouts.compactMap { log.decode($0, as: NativeRun.self) }
+        let lifted = workouts.contains { $0.day == today && $0.endedAt != nil && $0.bodySession != nil }
+        var highlights: [String: Color] = [:]
+        for workout in workouts where workout.endedAt != nil && (workout.day == today || workout.day == BodyDate.add(today, days: -1)) {
+            for exercise in workout.ex where exercise.sets.contains(where: \.done) {
+                if let muscle = NativeTraining.muscles[exercise.name]?.first { highlights[muscle] = Color(hex: "#A8201A") }
+            }
+        }
+        if !lifted, let index = training.firstIndex(of: today), case .lift(_, let lifts) = NativeTraining.session(index) {
+            for lift in lifts {
+                if let muscle = NativeTraining.muscles[lift.name]?.first { highlights[muscle] = Palette.ember }
+            }
+        }
         return Group {
             Text("BODY").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
             HStack(spacing: 10) {
@@ -275,12 +292,12 @@ private struct PrometheusRootView: View {
                 Divider()
                 Button { bodyTool = .sleep } label: { stat("Sleep", sleepLabel(sleep)) }.buttonStyle(.plain)
                 Divider()
-                Button { bodyTool = .history } label: { stat("Lifting days", "\(weekly)/\(liftingTarget)") }.buttonStyle(.plain)
+                Button { bodyTool = .history } label: { stat("Lifting days", "\(weekly)/\(log.liftingTarget)") }.buttonStyle(.plain)
             }.prometheusCard()
             quickActions
             ZStack(alignment: .topLeading) {
-                Image(back ? "MuscleBack" : "MuscleFront")
-                    .resizable().scaledToFit().frame(height: 380)
+                MuscleFigure(back: back, highlights: highlights)
+                    .frame(height: 406)
                     .frame(maxWidth: .infinity)
                     .accessibilityLabel(back ? "Back muscle illustration" : "Front muscle illustration")
                 HStack(spacing: 0) {
@@ -295,20 +312,22 @@ private struct PrometheusRootView: View {
                     }
                 }.buttonStyle(.plain)
             }
+            HStack(spacing: 14) {
+                Label("Today’s plan", systemImage: "circle.fill").foregroundStyle(Palette.ember)
+                Label("Sore", systemImage: "circle.fill").foregroundStyle(Color(hex: "#A8201A"))
+                Label("Ready", systemImage: "circle").foregroundStyle(Palette.muted)
+            }.font(.caption.weight(.semibold)).frame(maxWidth: .infinity)
             HStack(spacing: 8) {
                 Button("Steps") { bodyTool = .steps }.buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
                 Button("Sunday review") { bodyTool = .review }.buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
                 Spacer()
-                Button("Water", systemImage: "drop") {
+                Button("\(days[BodyDate.today]?["water"] as? Int ?? 0)/8", systemImage: "drop") {
                     log.updateDay(BodyDate.today) { day in
                         let count = day["water"] as? Int ?? 0
                         day["water"] = count >= 8 ? 0 : count + 1
                     }
                 }.buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
                  .accessibilityLabel("Water, \(days[BodyDate.today]?["water"] as? Int ?? 0) of 8 glasses. Add a glass.")
-            }
-            if let water = days[BodyDate.today]?["water"] as? Int {
-                Text("\(water)/8 glasses").font(.caption).foregroundStyle(Palette.muted)
             }
         }
     }
@@ -391,7 +410,7 @@ private struct PrometheusRootView: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity)
-        .background(Palette.bone)
+        .background(selection == .soul ? Palette.ink : Palette.bone)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tabs")
     }
@@ -459,5 +478,22 @@ struct PrometheusPill: ButtonStyle {
             .padding(.horizontal, 14)
             .frame(minHeight: 44)
             .background(fill.opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
+    }
+}
+
+struct MuscleFigure: View {
+    let back: Bool
+    let highlights: [String: Color]
+
+    var body: some View {
+        let base = back ? "MuscleBack" : "MuscleFront"
+        Image(base).resizable()
+            .overlay {
+                ForEach(highlights.keys.sorted(), id: \.self) { muscle in
+                    Image("\(base)-\(muscle)").renderingMode(.template).resizable()
+                        .foregroundStyle(highlights[muscle] ?? .clear)
+                }
+            }
+            .aspectRatio(495.0 / 1050, contentMode: .fit)
     }
 }
