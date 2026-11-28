@@ -144,12 +144,12 @@ struct NativeFoodView: View {
                     Menu {
                         ForEach(meals, id: \.self) { item in Button(item) { meal = item } }
                     } label: {
-                        Label(meal, systemImage: "chevron.down").font(.headline)
+                        Label(meal, systemImage: "chevron.down").font(.prometheusHeadline)
                     }
                     Spacer()
                     let left = caloriesLeft(for: meal)
                     Text("\(abs(left)) \(left < 0 ? "over" : "left")")
-                        .font(.caption.monospacedDigit()).foregroundStyle(left < 0 ? Palette.ember : Palette.stone)
+                        .font(.prometheusCaption.monospacedDigit()).foregroundStyle(left < 0 ? Palette.ember : Palette.stone)
                 } else {
                     Button(editingTargets ? "Done" : "Edit targets") { editingTargets.toggle() }.buttonStyle(.plain)
                 }
@@ -217,7 +217,7 @@ struct NativeFoodView: View {
                         .font(.system(size: 49, weight: .black).width(.condensed))
                         .foregroundStyle(remaining < 0 ? Palette.ember : .white)
                     Text("kcal \(remaining < 0 ? "over" : "left") · \(log.foodTarget.formatted()) target")
-                        .font(.caption).foregroundStyle(Palette.stone)
+                        .font(.prometheusCaption).foregroundStyle(Palette.stone)
                 }
             }
             HStack(spacing: 8) {
@@ -229,7 +229,7 @@ struct NativeFoodView: View {
                 Text("7-DAY AVERAGE").font(.prometheusLabel).foregroundStyle(Palette.stone)
                 HStack(alignment: .firstTextBaseline) {
                     Text(trackedCalories.isEmpty ? "–" : average.formatted()).font(.prometheusTitle)
-                    Text("/ \(log.foodTarget.formatted()) kcal").font(.subheadline).foregroundStyle(Palette.stone)
+                    Text("/ \(log.foodTarget.formatted()) kcal").font(.prometheusSmall).foregroundStyle(Palette.stone)
                 }
                 ProgressView(value: min(1, Double(average) / Double(log.foodTarget)))
                     .tint(average > log.foodTarget ? Palette.ember : .white)
@@ -240,7 +240,7 @@ struct NativeFoodView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Button { meal = group; entering = true } label: { Label(group, systemImage: "plus.circle") }
-                            .buttonStyle(.plain).font(.headline)
+                            .buttonStyle(.plain).font(.prometheusHeadline)
                         Spacer()
                         if editingTargets {
                             Stepper("\(mealTargets[group] ?? 0) kcal", value: Binding(get: {
@@ -251,17 +251,17 @@ struct NativeFoodView: View {
                                 guard targets.values.contains(where: { $0 > 0 }) else { return }
                                 log.update { $0["mealTargets"] = targets }
                             }), in: 0...10_000, step: 50)
-                            .font(.caption)
+                            .font(.prometheusCaption)
                         } else {
                             Text("\(calories(in: entries)) kcal · \(abs(left)) \(left < 0 ? "over" : "left")")
-                                .font(.caption).foregroundStyle(left < 0 ? Palette.ember : Palette.stone)
+                                .font(.prometheusCaption).foregroundStyle(left < 0 ? Palette.ember : Palette.stone)
                         }
                     }
                     ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
                         HStack {
-                            Text(entry["name"] as? String ?? "Food").font(.subheadline)
+                            Text(entry["name"] as? String ?? "Food").font(.prometheusSmall)
                             Spacer()
-                            Text("\(entry["kcal"] as? Int ?? 0)").font(.caption.monospacedDigit()).foregroundStyle(Palette.stone)
+                            Text("\(entry["kcal"] as? Int ?? 0)").font(.prometheusCaption.monospacedDigit()).foregroundStyle(Palette.stone)
                             if let id = entry["id"] as? String {
                                 Button("Remove \(entry["name"] as? String ?? "food")", systemImage: "xmark") {
                                     log.update { root in
@@ -288,7 +288,7 @@ struct NativeFoodView: View {
                 Circle().trim(from: 0, to: target > 0 ? min(1, max(0, value / target)) : 0)
                     .stroke(value > target ? Palette.ember : .white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(-90)).padding(2)
-                Text(value.formatted(.number.precision(.fractionLength(0))) + "g").font(.caption.bold())
+                Text(value.formatted(.number.precision(.fractionLength(0))) + "g").font(.prometheusCaption.bold())
             }.frame(width: 50, height: 50)
             Text(name.uppercased()).font(.prometheusLabel)
             if editingTargets {
@@ -304,10 +304,10 @@ struct NativeFoodView: View {
                     log.update { $0["macroTargets"] = targets }
                 }), in: 0...100, step: 5)
                     .labelsHidden().accessibilityLabel("\(name) target").accessibilityValue("\(share) percent")
-                Text("\(share)%").font(.caption)
+                Text("\(share)%").font(.prometheusCaption)
             } else {
                 Text("of \(target.formatted(.number.precision(.fractionLength(0))))g")
-                    .font(.caption2).foregroundStyle(Palette.stone)
+                    .font(.prometheusLabel).foregroundStyle(Palette.stone)
             }
         }.frame(maxWidth: .infinity).padding(.vertical, 10).background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 15))
     }
@@ -321,8 +321,8 @@ struct NativeFoodView: View {
                     .labelStyle(.iconOnly).frame(width: 44, height: 44).accessibilityLabel("Scan barcode")
             }.padding(.horizontal, 12).background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 14))
             Button("Quick add calories") { quickAdd = true }
-                .buttonStyle(.plain).font(.subheadline.bold()).foregroundStyle(Palette.stone)
-            if let message { Text(message).font(.footnote).foregroundStyle(Palette.stone) }
+                .buttonStyle(.plain).font(.prometheusSmall.bold()).foregroundStyle(Palette.stone)
+            if let message { Text(message).font(.prometheusSmall).foregroundStyle(Palette.stone) }
             if loading { ProgressView("Searching foods") }
             if !recent.isEmpty {
                 Text("RECENT").font(.prometheusLabel).foregroundStyle(Palette.stone)
@@ -361,11 +361,11 @@ struct NativeFoodView: View {
     private func foodRow(_ name: String, detail: String, icon: String) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.headline)
-                Text(detail).font(.caption).foregroundStyle(Palette.stone)
+                Text(name).font(.prometheusHeadline)
+                Text(detail).font(.prometheusCaption).foregroundStyle(Palette.stone)
             }
             Spacer()
-            Image(systemName: icon).font(.caption).foregroundStyle(Palette.stone)
+            Image(systemName: icon).font(.prometheusCaption).foregroundStyle(Palette.stone)
         }.prometheusCard(fill: Palette.charcoal)
     }
 
@@ -439,7 +439,7 @@ private struct FoodPortion: View {
                         Text("P \(grams(food.protein))g")
                         Text("C \(grams(food.carbs))g")
                         Text("F \(grams(food.fat))g")
-                    }.font(.subheadline.monospacedDigit()).foregroundStyle(Palette.stone)
+                    }.font(.prometheusSmall.monospacedDigit()).foregroundStyle(Palette.stone)
                     HStack {
                         TextField("Quantity", text: $quantity).keyboardType(.decimalPad)
                             .font(.title2.monospacedDigit()).accessibilityLabel("Quantity")

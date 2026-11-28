@@ -1,7 +1,16 @@
 import SwiftUI
+import CoreText
 
 @main
 struct PrometheusApp: App {
+    init() {
+        for face in ["Archivo-Regular", "Archivo-PrometheusDisplay", "Archivo-PrometheusLabel"] {
+            if let url = Bundle.main.url(forResource: face, withExtension: "ttf", subdirectory: "Fonts") {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             PrometheusRootView()
@@ -36,6 +45,14 @@ enum Palette {
     static let charcoal = Color(red: 42 / 255, green: 42 / 255, blue: 46 / 255)
     static let muted = Color(red: 111 / 255, green: 106 / 255, blue: 99 / 255)
     static let stone = Color(red: 217 / 255, green: 212 / 255, blue: 204 / 255)
+    static func pillar(_ name: String?) -> Color {
+        switch name {
+        case "mind": Color(hex: "#2F5BEA")
+        case "body": ember
+        case "soul": Color(hex: "#FFB000")
+        default: stone
+        }
+    }
     static let ember = Color(red: 255 / 255, green: 74 / 255, blue: 28 / 255)
 }
 
@@ -46,9 +63,6 @@ private struct PrometheusRootView: View {
     @State private var bodyTool: BodyTool?
     @State private var editingBlock: AgendaBlock?
     @State private var closeDay = false
-    @State private var blockName = ""
-    @State private var blockPillar = "body"
-    @State private var blockTime = Date()
 
     var body: some View {
         NavigationStack {
@@ -78,14 +92,15 @@ private struct PrometheusRootView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
             .toolbar(.hidden, for: .navigationBar)
             .onChange(of: selection) { _, _ in log.reload() }
-            .sheet(isPresented: $showAdd) { addBlockSheet }
+            .sheet(isPresented: $showAdd) { AgendaEdit(log: log, source: BodyDate.today) }
             .sheet(item: $bodyTool) { BodyToolView(log: log, tool: $0) }
             .sheet(item: $editingBlock) { AgendaEdit(log: log, block: $0, source: BodyDate.today) }
-            .sheet(isPresented: $closeDay) { CloseDayView(log: log) }
+            .fullScreenCover(isPresented: $closeDay) { CloseDayView(log: log) }
             .alert("Could not save or load data", isPresented: Binding(get: { log.error != nil }, set: { if !$0 { log.error = nil } })) {
                 Button("OK") { log.error = nil }
             } message: { Text(log.error ?? "") }
         }
+        .font(.prometheusBody)
     }
 
     @State private var back = false
@@ -102,63 +117,117 @@ private struct PrometheusRootView: View {
                         .font(.prometheusTitle).textCase(.uppercase).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button(days[BodyDate.today]?["closedAt"] == nil ? "Close day" : "Closed") { closeDay = true }
-                        .buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
+                        .font(.prometheusLabel)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(Palette.paper, in: RoundedRectangle(cornerRadius: 7))
+                        .foregroundStyle(Palette.ink)
+                        .frame(minHeight: 44).contentShape(Rectangle()).buttonStyle(.plain)
                 }
                 weekStrip
                 heroStrip
             }
-            .prometheusCard(fill: Palette.ink)
+            .padding(12)
+            .background(Palette.ink, in: RoundedRectangle(cornerRadius: 10))
             .foregroundStyle(.white)
 
             quickActions
-            missedLogCard
             if BodyDate.today == BodyDate.reviewSunday(BodyDate.today),
                (log.root["bodyReviews"] as? [String: Any])?[BodyDate.today] == nil {
                 Button("Sunday review due") { bodyTool = .review }.buttonStyle(PrometheusPill())
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Up next").font(.prometheusLabel)
-                Text(next?["name"] as? String ?? (blocks.isEmpty ? "Nothing planned" : "All done"))
-                    .font(.prometheusTitle).textCase(.uppercase)
-                if blocks.isEmpty {
-                    Button("Plan today") { showAdd = true }.buttonStyle(PrometheusPill())
+            VStack(alignment: .leading, spacing: 6) {
+                Text("UP NEXT").font(.prometheusLabel)
+                if let missed = missedPrompt {
+                    Text("MISSED YESTERDAY’S " + missed.recorded.joined(separator: " AND ").uppercased())
+                        .font(.prometheusLabel)
+                    HStack(alignment: .center, spacing: 3) {
+                        Text(("Do it now: " + missed.task).uppercased())
+                            .font(.prometheusHeading).frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Mark task done", systemImage: "checkmark") {
+                            saveMissed(missed.date, recorded: missed.recorded, task: missed.task, done: true)
+                        }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                        if let next = missed.alternative {
+                            Button("Swap task", systemImage: "arrow.left.arrow.right") {
+                                saveMissed(missed.date, recorded: missed.recorded, task: next, done: false)
+                            }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                        }
+                    }.buttonStyle(.plain)
+                } else {
+                    Text(next?["name"] as? String ?? (blocks.isEmpty ? "Nothing planned" : "All done"))
+                        .font(.prometheusTitle).textCase(.uppercase)
                 }
-            }
-            .prometheusCard(fill: Palette.stone)
+            }.prometheusCard(fill: missedPrompt == nil ? Palette.stone : Palette.ember)
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Agenda").font(.prometheusLabel)
-                    Spacer()
-                    if !blocks.isEmpty { Button("Add block") { showAdd = true }.buttonStyle(PrometheusPill()) }
-                }
-                if blocks.isEmpty {
-                    Text("Your planned blocks will appear here.").font(.subheadline).foregroundStyle(Palette.muted)
-                }
-                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                    HStack {
-                        Text(blockTimeLabel(block["start"] as? Int ?? 0)).font(.caption.monospacedDigit())
-                            .foregroundStyle(Palette.muted).frame(minWidth: 52, alignment: .leading)
-                        Button(block["name"] as? String ?? "Block") { editingBlock = AgendaBlock(block) }
-                            .buttonStyle(.plain).font(.subheadline.weight(.semibold))
-                        Spacer()
-                        let done = block["done"] as? Bool == true
-                        Button(done ? "Mark incomplete" : "Mark complete", systemImage: done ? "checkmark.circle.fill" : "circle") {
-                            log.updateBlocks(BodyDate.today) { entries in
-                                guard let id = block["id"] as? String,
-                                      let i = entries.firstIndex(where: { $0["id"] as? String == id }) else { return }
-                                entries[i]["done"] = !done
-                                entries[i]["doneAt"] = done ? nil : NativeTraining.now
-                            }
-                        }.labelStyle(.iconOnly).buttonStyle(.plain)
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .padding(10)
-                    .background(Palette.bone, in: RoundedRectangle(cornerRadius: 12))
-                }
-            }.prometheusCard()
+            agendaCalendar
         }
+    }
+
+    private var agendaCalendar: some View {
+        let timed = blocks.filter { $0["start"] is Int }
+        let unscheduled = blocks.filter { !($0["start"] is Int) }
+        let now = BodyDate.minutes(Date())
+        let currentHour = (now < 240 ? now + 1440 : now) / 60
+        let hours = Array(Set(timed.compactMap { ($0["start"] as? Int).map { $0 / 60 } } + Array(6...23) + [currentHour])).sorted()
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("TODAY").font(.prometheusLabel)
+                Spacer()
+                Button("Today planner", systemImage: "plus") { showAdd = true }
+                    .buttonStyle(PrometheusPill()).font(.prometheusLabel)
+            }
+            if !unscheduled.isEmpty {
+                Text("UNSCHEDULED").font(.prometheusLabel).foregroundStyle(Palette.muted)
+                ForEach(Array(unscheduled.enumerated()), id: \.offset) { _, block in agendaRow(block) }
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(hours, id: \.self) { hour in
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(AgendaEdit.timeLabel(hour * 60)).font(.prometheusLabel)
+                                    .foregroundStyle(Palette.muted).frame(width: 55, alignment: .leading)
+                                VStack(spacing: 2) {
+                                    Rectangle().fill(hour == currentHour ? Palette.ember : Palette.stone)
+                                        .frame(height: 1)
+                                    ForEach(Array(timed.filter { ($0["start"] as? Int ?? 0) / 60 == hour }.enumerated()), id: \.offset) { _, block in
+                                        agendaRow(block)
+                                    }
+                                }.padding(.top, 7)
+                            }.frame(minHeight: 34, alignment: .top).id(hour)
+                        }
+                    }
+                }
+                .frame(height: 330)
+                .onAppear { proxy.scrollTo(max(6, currentHour - 1), anchor: .top) }
+            }
+        }.prometheusCard()
+    }
+
+    private func agendaRow(_ block: [String: Any]) -> some View {
+        let done = block["done"] as? Bool == true
+        let tint = Palette.pillar(block["pillar"] as? String)
+        return HStack(spacing: 6) {
+            Button {
+                editingBlock = AgendaBlock(block)
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(block["name"] as? String ?? "Block").font(.prometheusBody.weight(.semibold))
+                    if let start = block["start"] as? Int {
+                        Text(AgendaEdit.timeLabel(start) + " · \(block["len"] as? Int ?? 30) min").font(.prometheusLabel)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
+            }
+            Button(done ? "Mark incomplete" : "Mark complete", systemImage: done ? "checkmark" : "circle") {
+                log.updateBlocks(BodyDate.today) { entries in
+                    guard let id = block["id"] as? String,
+                          let i = entries.firstIndex(where: { $0["id"] as? String == id }) else { return }
+                    entries[i]["done"] = !done
+                    entries[i]["doneAt"] = done ? nil : NativeTraining.now
+                }
+            }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+        }.buttonStyle(.plain).foregroundStyle(done ? Palette.muted : Palette.ink)
+            .background(tint.opacity(done ? 0.09 : 0.24), in: RoundedRectangle(cornerRadius: 6))
     }
 
     @ViewBuilder
@@ -180,43 +249,28 @@ private struct PrometheusRootView: View {
             } label: {
                 HStack {
                     Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                    Text(name).font(.subheadline.bold())
+                    Text(name).font(.prometheusSmall.bold())
                     Spacer()
-                    Text("\(saved.prefix(7).filter { $0 }.count)/7").font(.caption)
+                    Text("\(saved.prefix(7).filter { $0 }.count)/7").font(.prometheusCaption)
                 }.padding(8).background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 10))
             }.buttonStyle(.plain).accessibilityAddTraits(done ? .isSelected : [])
         }
     }
 
-    @ViewBuilder
-    private var missedLogCard: some View {
+    private var missedPrompt: (date: String, task: String, recorded: [String], alternative: String?)? {
         let yesterday = BodyDate.add(BodyDate.today, days: -1)
         let saved = (log.root["withholds"] as? [String: [String: Any]])?[yesterday]
-        if let since = log.root["since"] as? String, since <= yesterday,
-           saved?["done"] as? Bool != true {
-            let missing = [
-                (log.root["weights"] as? [String: Double])?[yesterday] == nil ? "weigh-in" : nil,
-                (log.food[yesterday] ?? []).contains { ($0["kcal"] as? Double ?? 0) > 0 } ? nil : "calories",
-            ].compactMap { $0 }
-            if !missing.isEmpty || saved != nil {
-                let plan = log.root["plan"] as? [String: Any]
-                let tasks = (plan?["wh"] as? [String] ?? ["Take a 20-minute walk", "Tidy your desk", "Do the dishes"]).filter { !$0.isEmpty }
-                let task = saved?["task"] as? String ?? tasks.first ?? "Tidy your desk"
-                let recorded = saved?["missed"] as? [String] ?? missing
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Missed yesterday’s " + recorded.joined(separator: " and ")).font(.prometheusLabel)
-                    Text("Do it now: " + task).font(.headline)
-                    HStack(spacing: 8) {
-                        Button("Done") { saveMissed(yesterday, recorded: recorded, task: task, done: true) }
-                            .buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
-                        if let next = tasks.first(where: { $0 != task }) {
-                            Button("Swap") { saveMissed(yesterday, recorded: recorded, task: next, done: false) }
-                                .buttonStyle(PrometheusPill())
-                        }
-                    }
-                }.prometheusCard(fill: Palette.ember).foregroundStyle(Palette.ink)
-            }
-        }
+        guard let since = log.root["since"] as? String, since <= yesterday,
+              saved?["done"] as? Bool != true else { return nil }
+        let missing = [
+            (log.root["weights"] as? [String: Double])?[yesterday] == nil ? "weigh-in" : nil,
+            (log.food[yesterday] ?? []).contains { ($0["kcal"] as? Double ?? 0) > 0 } ? nil : "calories"
+        ].compactMap { $0 }
+        guard !missing.isEmpty || saved != nil else { return nil }
+        let plan = log.root["plan"] as? [String: Any]
+        let tasks = (plan?["wh"] as? [String] ?? ["Take a 20-minute walk", "Tidy your desk", "Do the dishes"]).filter { !$0.isEmpty }
+        let task = saved?["task"] as? String ?? tasks.first ?? "Tidy your desk"
+        return (yesterday, task, saved?["missed"] as? [String] ?? missing, tasks.first { $0 != task })
     }
 
     private func saveMissed(_ date: String, recorded: [String], task: String, done: Bool) {
@@ -232,14 +286,16 @@ private struct PrometheusRootView: View {
         let offset = dates.firstIndex(of: BodyDate.today) ?? 0
         return HStack(spacing: 5) {
             ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { index, label in
-                let done = log.blocks(dates[index]).filter { $0["done"] as? Bool == true }
-                let pillars = Set(done.compactMap { $0["pillar"] as? String })
-                let won = done.count >= 3 && pillars.isSuperset(of: ["mind", "body", "soul"])
-                Text(won ? "✓" : label).font(.caption.weight(.bold))
+                let date = dates[index]
+                let hasWeight = (log.root["weights"] as? [String: Double])?[date] != nil
+                let hasFood = (log.food[date] ?? []).contains { ($0["kcal"] as? Double ?? 0) > 0 }
+                let logged = hasWeight && hasFood
+                Text(logged ? "✓" : label).font(.prometheusLabel)
                     .frame(maxWidth: .infinity).padding(.vertical, 8)
-                    .foregroundStyle(index == offset ? Palette.ink : Palette.stone)
-                    .background(index == offset ? Palette.paper : Palette.charcoal, in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityHidden(true)
+                    .foregroundStyle(index == offset && !logged ? Palette.ink : .white)
+                    .background(logged ? Palette.ember : index == offset ? Palette.paper : Palette.charcoal,
+                                in: RoundedRectangle(cornerRadius: 5))
+                    .accessibilityLabel("\(date)\(logged ? ", logged" : "")")
             }
         }
     }
@@ -292,10 +348,26 @@ private struct PrometheusRootView: View {
                 Divider()
                 Button { bodyTool = .sleep } label: { stat("Sleep", sleepLabel(sleep)) }.buttonStyle(.plain)
                 Divider()
-                Button { bodyTool = .history } label: { stat("Lifting days", "\(weekly)/\(log.liftingTarget)") }.buttonStyle(.plain)
+                stat("Lifting days", "\(weekly)/\(log.liftingTarget)")
             }.prometheusCard()
-            quickActions
-            ZStack(alignment: .topLeading) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+                NavigationLink { NativeWorkoutView(log: log) } label: {
+                    bodyTile("Start workout", icon: "dumbbell")
+                }.buttonStyle(.plain)
+                Button { bodyTool = .steps } label: { bodyTile("Steps", icon: "figure.walk") }.buttonStyle(.plain)
+                NavigationLink { NativeFoodView(log: log) } label: {
+                    bodyTile("Log food", icon: "fork.knife")
+                }.buttonStyle(.plain)
+                Button {
+                    log.updateDay(today) { day in
+                        let count = day["water"] as? Int ?? 0
+                        day["water"] = count >= 8 ? 0 : count + 1
+                    }
+                } label: {
+                    bodyTile("Water", icon: "drop", detail: "\(days[today]?["water"] as? Int ?? 0)/8")
+                }.buttonStyle(.plain).accessibilityHint("Add a glass")
+            }.frame(maxWidth: 264).frame(maxWidth: .infinity)
+            ZStack(alignment: .bottomLeading) {
                 MuscleFigure(back: back, highlights: highlights)
                     .frame(height: 406)
                     .frame(maxWidth: .infinity)
@@ -303,7 +375,7 @@ private struct PrometheusRootView: View {
                 HStack(spacing: 0) {
                     ForEach([false, true], id: \.self) { side in
                         Button(side ? "Back" : "Front") { back = side }
-                            .font(.caption.weight(.semibold))
+                            .font(.prometheusCaption.weight(.semibold))
                             .foregroundStyle(back == side ? .white : Palette.muted)
                             .padding(.horizontal, 9).padding(.vertical, 6)
                             .background(back == side ? Palette.ink : .clear, in: Capsule())
@@ -313,23 +385,28 @@ private struct PrometheusRootView: View {
                 }.buttonStyle(.plain)
             }
             HStack(spacing: 14) {
-                Label("Today’s plan", systemImage: "circle.fill").foregroundStyle(Palette.ember)
-                Label("Sore", systemImage: "circle.fill").foregroundStyle(Color(hex: "#A8201A"))
-                Label("Ready", systemImage: "circle").foregroundStyle(Palette.muted)
-            }.font(.caption.weight(.semibold)).frame(maxWidth: .infinity)
-            HStack(spacing: 8) {
-                Button("Steps") { bodyTool = .steps }.buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
-                Button("Sunday review") { bodyTool = .review }.buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
-                Spacer()
-                Button("\(days[BodyDate.today]?["water"] as? Int ?? 0)/8", systemImage: "drop") {
-                    log.updateDay(BodyDate.today) { day in
-                        let count = day["water"] as? Int ?? 0
-                        day["water"] = count >= 8 ? 0 : count + 1
-                    }
-                }.buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
-                 .accessibilityLabel("Water, \(days[BodyDate.today]?["water"] as? Int ?? 0) of 8 glasses. Add a glass.")
-            }
+                legend("Today’s plan", symbol: "circle.fill", color: Palette.ember)
+                legend("Sore", symbol: "circle.fill", color: Color(hex: "#A8201A"))
+                legend("Ready", symbol: "circle", color: Palette.muted)
+            }.font(.prometheusLabel).frame(maxWidth: .infinity)
         }
+    }
+
+    private func bodyTile(_ title: String, icon: String, detail: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: icon).font(.system(size: 20, weight: .medium))
+            Spacer(minLength: 2)
+            Text(title).font(.prometheusBody.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            if let detail { Text(detail).font(.prometheusLabel).monospacedDigit().foregroundStyle(Palette.muted) }
+        }
+        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .aspectRatio(1, contentMode: .fit)
+        .foregroundStyle(Palette.ink).background(Palette.paper, in: RoundedRectangle(cornerRadius: 14))
+        .contentShape(Rectangle()).accessibilityElement(children: .combine)
+    }
+
+    private func legend(_ title: String, symbol: String, color: Color) -> some View {
+        Label { Text(title).foregroundStyle(Palette.ink) } icon: { Image(systemName: symbol).foregroundStyle(color) }
     }
 
     private func stat(_ label: String, _ value: String) -> some View {
@@ -348,41 +425,6 @@ private struct PrometheusRootView: View {
     private func blockTimeLabel(_ minutes: Int) -> String {
         let date = Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(minutes % 1440) * 60)
         return date.formatted(.dateTime.hour().minute())
-    }
-
-    private var addBlockSheet: some View {
-        NavigationStack {
-            Form {
-                TextField("Block name", text: $blockName)
-                Picker("Pillar", selection: $blockPillar) {
-                    ForEach(["mind", "body", "soul", "todo"], id: \.self) { Text($0.capitalized) }
-                }
-                DatePicker("Time", selection: $blockTime, displayedComponents: .hourAndMinute)
-            }
-            .navigationTitle("Plan today")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showAdd = false } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
-                        let name = blockName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !name.isEmpty else { return }
-                        let parts = Calendar.current.dateComponents([.hour, .minute], from: blockTime)
-                        let hour = parts.hour ?? 0
-                        let start = (hour < 4 ? hour + 24 : hour) * 60 + (parts.minute ?? 0)
-                        var dayMap = days
-                        var day = dayMap[BodyDate.today] ?? [:]
-                        var next = blocks
-                        next.append(["id": UUID().uuidString, "name": name, "pillar": blockPillar,
-                                     "start": start, "len": 30, "done": false])
-                        day["blocks"] = next.sorted { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
-                        dayMap[BodyDate.today] = day
-                        if log.update({ $0["days"] = dayMap }) { blockName = ""; showAdd = false }
-                    }
-                    .disabled(blockName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
     }
 
     private var tabBar: some View {
@@ -455,8 +497,14 @@ private struct TabGlyph: InsettableShape {
 }
 
 extension Font {
-    static let prometheusTitle = Font.system(.largeTitle, design: .default, weight: .black).width(.condensed)
-    static let prometheusLabel = Font.caption.weight(.bold).smallCaps()
+    static let prometheusTitle = Font.custom("Archivo-PrometheusDisplay", size: 44, relativeTo: .largeTitle)
+    static let prometheusHeading = Font.custom("Archivo-PrometheusDisplay", size: 30, relativeTo: .title)
+    static let prometheusLabel = Font.custom("Archivo-PrometheusLabel", size: 11, relativeTo: .caption)
+    static let prometheusBody = Font.custom("Archivo-Regular", size: 15, relativeTo: .body)
+    static let prometheusHeadline = prometheusBody.weight(.semibold)
+    static let prometheusSmall = Font.custom("Archivo-Regular", size: 13, relativeTo: .subheadline)
+    static let prometheusCaption = Font.custom("Archivo-Regular", size: 12, relativeTo: .caption)
+
 }
 
 extension View {
@@ -473,7 +521,7 @@ struct PrometheusPill: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.bold))
+            .font(.prometheusBody.weight(.bold))
             .foregroundStyle(ink)
             .padding(.horizontal, 14)
             .frame(minHeight: 44)
@@ -495,5 +543,20 @@ struct MuscleFigure: View {
                 }
             }
             .aspectRatio(495.0 / 1050, contentMode: .fit)
+    }
+}
+
+
+struct PrometheusTile: ButtonStyle {
+    var selected = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.prometheusBody.weight(.semibold))
+            .foregroundStyle(selected ? .white : Palette.ink)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 44)
+            .background((selected ? Palette.ink : Palette.bone).opacity(configuration.isPressed ? 0.75 : 1),
+                        in: RoundedRectangle(cornerRadius: 8))
     }
 }

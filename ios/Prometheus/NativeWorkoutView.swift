@@ -24,29 +24,38 @@ struct NativeWorkoutView: View {
         }
     }
 
+    private var preview: (name: String, lifts: [LiftPrescription], index: Int?)? {
+        if let template {
+            let item = NativeTraining.templates[template]
+            return (item.0, item.1, nil)
+        }
+        if !completed, let index, case .lift(let name, let lifts) = NativeTraining.session(index) {
+            return (name, lifts, index)
+        }
+        return nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let run, !run.ex.isEmpty {
                 runner(run)
             } else {
                 HStack {
-                    Button("Back") { dismiss() }
-                        .buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
+                    Button("Back", systemImage: "chevron.left") { dismiss() }
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                    Spacer()
+                    Text("START WORKOUT").font(.prometheusLabel)
                     Spacer()
                     Button("Schedule", systemImage: "calendar") { showingSchedule = true }
-                        .buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
                 }
+                .buttonStyle(.plain)
                 .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                templatePicker.padding(.leading, 16).padding(.bottom, 8)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        templatePicker
-                        if let template {
-                            let item = NativeTraining.templates[template]
-                            workoutPreview(item.0, lifts: item.1, index: nil)
-                        } else if !completed, let index, let session = NativeTraining.session(index),
-                                  case .lift(let name, let lifts) = session {
-                            workoutPreview(name, lifts: lifts, index: index)
+                        if let preview {
+                            workoutPreview(preview.name, lifts: preview.lifts)
                         } else if completed {
                             ContentUnavailableView("Lift saved", systemImage: "checkmark.circle")
                         } else if let index, let session = NativeTraining.session(index),
@@ -60,11 +69,24 @@ struct NativeWorkoutView: View {
                     .frame(maxWidth: 520)
                     .padding(16)
                     .frame(maxWidth: .infinity)
+                }.safeAreaInset(edge: .bottom, spacing: 0) {
+                    if let preview {
+                        let combined = preview.lifts + added
+                        let visible = combined.indices.filter { !removed.contains($0) }
+                        Button {
+                            start(preview.name, lifts: visible.map { combined[$0] }, index: preview.index)
+                        } label: {
+                            Text("Start workout").frame(maxWidth: .infinity)
+                        }.buttonStyle(PrometheusPill())
+                            .disabled(visible.isEmpty)
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                            .background(Palette.paper)
+                    }
                 }
             }
         }
         .foregroundStyle(Palette.ink)
-        .background((run == nil ? Palette.bone : Palette.ink).ignoresSafeArea())
+        .background((run == nil ? Palette.paper : Palette.ink).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .preferredColorScheme(run == nil ? .light : .dark)
         .sheet(isPresented: $showingSchedule) { TrainingSchedule(log: log, today: today) }
@@ -106,13 +128,13 @@ struct NativeWorkoutView: View {
             HStack(spacing: 8) {
                 if !completed, let suggested, case .lift(let name, _) = suggested {
                     Button(name) { pick(nil) }
-                        .buttonStyle(PrometheusPill(fill: template == nil ? Palette.ember : Palette.paper,
+                        .buttonStyle(PrometheusPill(fill: template == nil ? Palette.ember : Palette.bone,
                                                     ink: template == nil ? .white : Palette.ink))
                         .accessibilityAddTraits(template == nil ? .isSelected : [])
                 }
                 ForEach(NativeTraining.templates.indices, id: \.self) { option in
                     Button(NativeTraining.templates[option].0) { pick(option) }
-                        .buttonStyle(PrometheusPill(fill: template == option ? Palette.ember : Palette.paper,
+                        .buttonStyle(PrometheusPill(fill: template == option ? Palette.ember : Palette.bone,
                                                     ink: template == option ? .white : Palette.ink))
                         .accessibilityAddTraits(template == option ? .isSelected : [])
                 }
@@ -126,36 +148,40 @@ struct NativeWorkoutView: View {
         added = []
     }
 
-    private func workoutPreview(_ name: String, lifts: [LiftPrescription], index: Int?) -> some View {
+    private func workoutPreview(_ name: String, lifts: [LiftPrescription]) -> some View {
         let combined = lifts + added
         let visible = combined.indices.filter { !removed.contains($0) }
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(index == nil ? "Workout" : "Suggested workout").font(.prometheusLabel).foregroundStyle(Palette.muted)
+        return VStack(alignment: .leading, spacing: 0) {
             Text(name.uppercased()).font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 14)
             ForEach(visible, id: \.self) { i in
                 let lift = combined[i]
+                Divider().overlay(Palette.stone)
                 HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(lift.name).font(.headline)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(lift.name).font(.prometheusBody.weight(.semibold))
                         Text("\(lift.count) × \(lift.minimum)–\(lift.maximum) \(lift.timed ? "sec" : "reps")\(lift.perSide ? " per side" : "")")
-                            .font(.subheadline).foregroundStyle(Palette.muted)
+                            .font(.prometheusBody).foregroundStyle(Palette.muted)
                     }
                     Spacer()
                     Button("Remove \(lift.name)", systemImage: "xmark") { removed.insert(i) }
-                        .labelStyle(.iconOnly).buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
-                }.prometheusCard(fill: Palette.stone)
+                        .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 44, height: 44)
+                }.padding(.vertical, 4)
             }
-            Button("Add exercise", systemImage: "plus") { swapSearch = ""; adding = true }
-                .buttonStyle(PrometheusPill(fill: Palette.bone, ink: Palette.ink))
+            Divider().overlay(Palette.stone)
             Button {
-                start(name, lifts: visible.map { combined[$0] }, index: index)
+                swapSearch = ""
+                adding = true
             } label: {
-                Text("Start workout").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(PrometheusPill())
-            .disabled(visible.isEmpty)
+                HStack {
+                    Text("Add exercise").font(.prometheusBody.weight(.semibold))
+                    Spacer()
+                    Image(systemName: "plus").frame(width: 34, height: 34)
+                        .overlay(Circle().strokeBorder(Palette.ink, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                        .frame(width: 44, height: 44)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
         }
-        .prometheusCard()
     }
 
     private func runner(_ workout: NativeRun) -> some View {
@@ -181,7 +207,7 @@ struct NativeWorkoutView: View {
                     Text(workout.name).font(.prometheusTitle).lineLimit(1).minimumScaleFactor(0.6)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let seconds = max(0, Int(context.date.timeIntervalSince1970 - workout.startedAt / 1000))
-                        Text(clockLabel(seconds)).font(.caption.monospacedDigit()).foregroundStyle(Palette.stone)
+                        Text(clockLabel(seconds)).font(.prometheusCaption.monospacedDigit()).foregroundStyle(Palette.stone)
                     }
                 }
                 Spacer()
@@ -211,7 +237,7 @@ struct NativeWorkoutView: View {
                             if let previous = prior.reversed().compactMap({ record in
                                 record.ex.first { $0.name == exercise.name }?.sets.last(where: \.done)
                             }).first {
-                                Text("Last · " + setLabel(previous, kind: kind)).font(.caption).foregroundStyle(Palette.stone)
+                                Text("Last · " + setLabel(previous, kind: kind)).font(.prometheusCaption).foregroundStyle(Palette.stone)
                             }
                         }
                         Spacer(minLength: 4)
@@ -252,7 +278,7 @@ struct NativeWorkoutView: View {
                         }
                         Spacer()
                         Button("Add", systemImage: "plus") { swapSearch = ""; adding = true }
-                    }.font(.subheadline.bold()).buttonStyle(.plain).padding(.vertical, 8)
+                    }.font(.prometheusSmall.bold()).buttonStyle(.plain).padding(.vertical, 8)
                 }
             }.scrollIndicators(.hidden)
             Button {
@@ -450,7 +476,7 @@ struct TrainingSchedule: View {
                         } label: {
                             VStack(alignment: .leading) {
                                 Text(session.name)
-                                Text(dates[index] + (saved.contains(index) ? " · Done" : "")).font(.caption).foregroundStyle(.secondary)
+                                Text(dates[index] + (saved.contains(index) ? " · Done" : "")).font(.prometheusCaption).foregroundStyle(.secondary)
                             }
                         }
                     }

@@ -26,18 +26,18 @@ struct BackupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Backup").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("Backup").font(.prometheusHeadline).accessibilityAddTraits(.isHeader)
             if let stored {
-                Text("Saved on this device").font(.subheadline)
+                Text("Saved on this device").font(.prometheusSmall)
                 summary(stored)
                 Button("Export backup") { exporting = true }
             } else {
                 Text("In the web app, go to Hero → Settings → Save backup. Then choose that JSON file here.")
-                    .font(.subheadline)
+                    .font(.prometheusSmall)
             }
             Button("Import backup") { importing = true }
                 .buttonStyle(.bordered)
-            if let message { Text(message).font(.footnote) }
+            if let message { Text(message).font(.prometheusSmall) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -76,7 +76,7 @@ struct BackupView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             if stored != nil {
                                 Text("Importing replaces the backup saved in this app. Your original JSON file is kept.")
-                                    .font(.subheadline)
+                                    .font(.prometheusSmall)
                             }
                             summary(candidate)
                         }
@@ -103,7 +103,7 @@ struct BackupView: View {
                 LabeledContent(entry.label, value: entry.count.formatted())
             }
         }
-        .font(.subheadline)
+        .font(.prometheusSmall)
     }
 
     private func save(_ backup: BackupSnapshot) {
