@@ -1,0 +1,256 @@
+import SwiftUI
+
+// Shared app-styled pieces, matching the prototype's sheet, row, stepper,
+// main button and big light numeral.
+
+/// Paper sheet: uppercase kicker, display title, round ✕, scrolling body and
+/// an optional pinned footer (usually a PPrimaryButton).
+struct PSheet<Content: View, Footer: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    let kicker: String
+    let title: String
+    var detents: Set<PresentationDetent> = [.large]
+    @ViewBuilder var content: Content
+    @ViewBuilder var footer: Footer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if !kicker.isEmpty {
+                        Text(kicker.uppercased()).font(.prometheusLabel).tracking(0.9)
+                            .foregroundStyle(Palette.muted)
+                    }
+                    Text(title.uppercased()).font(.prometheusTitle)
+                        .lineLimit(2).minimumScaleFactor(0.6)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: 8)
+                PCloseButton { dismiss() }
+            }
+            .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 10)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) { content }
+                    .padding(.horizontal, 16).padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+            footer.padding(.horizontal, 16).padding(.bottom, 8)
+        }
+        .foregroundStyle(Palette.ink).tint(Palette.ink)
+        .presentationBackground(Palette.paper)
+        .presentationDetents(detents)
+        .presentationDragIndicator(.visible)
+    }
+}
+
+extension PSheet where Footer == EmptyView {
+    init(kicker: String, title: String, detents: Set<PresentationDetent> = [.large], @ViewBuilder content: () -> Content) {
+        self.kicker = kicker
+        self.title = title
+        self.detents = detents
+        self.content = content()
+        self.footer = EmptyView()
+    }
+}
+
+struct PCloseButton: View {
+    var ink: Color = Palette.ink
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
+                .foregroundStyle(ink)
+                .frame(width: 32, height: 32)
+                .background(ink.opacity(0.08), in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Close")
+    }
+}
+
+/// Full-width ink capsule. Disabled is a dimmed black, never system grey.
+struct PPrimaryButton: View {
+    let title: String
+    var fill: Color = Palette.ink
+    var ink: Color = .white
+    var enabled = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.prometheusBody.weight(.bold))
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(ink)
+                .background(fill, in: Capsule())
+                .opacity(enabled ? 1 : 0.35)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).disabled(!enabled)
+    }
+}
+
+/// Bone list row: title, meta line, round black trailing action.
+struct PRow<Trailing: View>: View {
+    let title: String
+    var meta: String? = nil
+    var fill: Color = Palette.bone
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.prometheusSmall.bold()).lineLimit(2)
+                if let meta { Text(meta).font(.prometheusCaption).foregroundStyle(Palette.muted) }
+            }
+            Spacer(minLength: 4)
+            trailing
+        }
+        .padding(.leading, 14).padding(.trailing, 6).frame(minHeight: 56)
+        .background(fill, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// The round black action used at the end of a PRow.
+struct PRoundAction: View {
+    let label: String
+    let systemImage: String
+    var fill: Color = Palette.ink
+    var ink: Color = .white
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage).font(.system(size: 13, weight: .bold))
+                .foregroundStyle(ink).frame(width: 32, height: 32)
+                .background(fill, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
+    }
+}
+
+/// − value + stepper with a large light numeral.
+struct PStepper: View {
+    let label: String
+    @Binding var value: Double
+    var range: ClosedRange<Double> = 0...999
+    var step: Double = 1
+    var unit: String = ""
+    var fill: Color = Palette.bone
+    var ink: Color = Palette.ink
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(label.uppercased()).font(.prometheusLabel).tracking(0.9).opacity(0.6)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(value.formatted(.number.precision(.fractionLength(0...1))))
+                        .font(.prometheusStat(34)).monospacedDigit()
+                        .contentTransition(.numericText(value: value))
+                    if !unit.isEmpty { Text(unit).font(.prometheusCaption).opacity(0.6) }
+                }
+            }
+            Spacer(minLength: 4)
+            button("minus", "Decrease \(label)") { value = max(range.lowerBound, value - step) }
+                .disabled(value <= range.lowerBound)
+            button("plus", "Increase \(label)") { value = min(range.upperBound, value + step) }
+                .disabled(value >= range.upperBound)
+        }
+        .foregroundStyle(ink)
+        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
+        .background(fill, in: RoundedRectangle(cornerRadius: 14))
+        .sensoryFeedback(.selection, trigger: value)
+        .accessibilityElement(children: .contain)
+        .accessibilityValue("\(value.formatted()) \(unit)")
+    }
+
+    private func button(_ image: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: image).font(.system(size: 16, weight: .bold))
+                .frame(width: 44, height: 44)
+                .background(ink.opacity(0.08), in: Circle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
+    }
+}
+
+extension PStepper {
+    /// Integer convenience.
+    init(label: String, value: Binding<Int>, range: ClosedRange<Int>, step: Int = 1, unit: String = "",
+         fill: Color = Palette.bone, ink: Color = Palette.ink) {
+        self.label = label
+        self._value = Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) })
+        self.range = Double(range.lowerBound)...Double(range.upperBound)
+        self.step = Double(step)
+        self.unit = unit
+        self.fill = fill
+        self.ink = ink
+    }
+}
+
+/// A 1–5 chip row with end labels.
+struct PChips: View {
+    let label: String
+    @Binding var value: Int
+    var range: ClosedRange<Int> = 1...5
+    var low = ""
+    var high = ""
+    var selectedFill: Color = Palette.ink
+    var selectedInk: Color = .white
+    var fill: Color = Palette.bone
+    var ink: Color = Palette.ink
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label.uppercased()).font(.prometheusLabel).tracking(0.9).foregroundStyle(ink.opacity(0.6))
+            HStack(spacing: 6) {
+                ForEach(Array(range), id: \.self) { option in
+                    Button { value = option } label: {
+                        Text("\(option)").font(.prometheusHeading)
+                            .foregroundStyle(value == option ? selectedInk : ink)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(value == option ? selectedFill : fill, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(label) \(option)")
+                    .accessibilityAddTraits(value == option ? .isSelected : [])
+                }
+            }
+            if !low.isEmpty || !high.isEmpty {
+                HStack { Text(low); Spacer(); Text(high) }
+                    .font(.prometheusLabel).foregroundStyle(ink.opacity(0.5))
+            }
+        }
+        .sensoryFeedback(.selection, trigger: value)
+    }
+}
+
+/// Big light numeral with an uppercase tracked label and optional coloured delta.
+struct PStat: View {
+    let value: String
+    let label: String
+    var delta: String? = nil
+    var deltaColor: Color = Color(hex: "#13A06F")
+    var size: CGFloat = 34
+    var ink: Color = Palette.ink
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label.uppercased()).font(.prometheusLabel).tracking(0.9).foregroundStyle(ink.opacity(0.55))
+            Text(value).font(.prometheusStat(size)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(ink)
+            if let delta {
+                Text(delta).font(.prometheusCaption.bold()).foregroundStyle(deltaColor)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension Font {
+    /// Big display numerals: Archivo Regular, tight, the closest bundled cut to the prototype's 300 weight.
+    static func prometheusStat(_ size: CGFloat) -> Font {
+        .custom("Archivo-Regular", size: size, relativeTo: .largeTitle)
+    }
+}
