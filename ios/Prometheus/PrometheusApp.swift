@@ -197,12 +197,16 @@ private struct PrometheusRootView: View {
         let sleep = sleepDay.flatMap { sleepMinutes(days[$0]?["sleep"] as? [String: Int]) }
         let training = NativeTraining.dates(in: log.root, today: today)
         let session = training.firstIndex(of: today).flatMap(NativeTraining.session)
+        let lifted = log.workouts.compactMap { log.decode($0, as: NativeRun.self) }
+            .contains { $0.day == today && $0.endedAt != nil && $0.bodySession != nil }
+        let subtitle = lifted ? "\(session?.name ?? "Today’s lift") done · pick a routine"
+            : (session?.name ?? "Pick a routine") + " · up next"
         let steps = (log.root["steps"] as? [String: Double])?[today]
         return PSheet(kicker: "", title: "Log", detents: [.fraction(0.64), .large]) {
             Button { closeLog { workingOut = true } } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("START WORKOUT").font(.prometheusTitle).lineLimit(1).minimumScaleFactor(0.6)
-                    Text((session?.name ?? "Pick a routine") + " · up next").font(.prometheusSmall)
+                    Text(subtitle).font(.prometheusSmall)
                 }
                 .foregroundStyle(.white).padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
