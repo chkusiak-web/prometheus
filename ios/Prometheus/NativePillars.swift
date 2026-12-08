@@ -35,41 +35,35 @@ private struct ActivitySheet: View {
                     .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 44, height: 44)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                        HStack(spacing: 6) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.0).font(.prometheusSmall.bold())
-                                Text("\(item.1) min").font(.prometheusCaption).foregroundStyle(Palette.muted)
+                        PRow(title: item.0, meta: "\(item.1) min") {
+                            if pillar != "mind" {
+                                PRoundAction(label: "Complete \(item.0)", systemImage: "checkmark",
+                                             fill: Palette.stone, ink: Palette.ink) { complete(item) }
                             }
-                            Spacer()
-                            Button("Plan \(item.0)", systemImage: "plus") {
+                            PRoundAction(label: "Plan \(item.0)", systemImage: "plus") {
                                 planningItem = PlannedActivity(name: item.0, minutes: item.1)
                             }
-                            .labelStyle(.iconOnly)
-                            .frame(width: 28, height: 28)
-                            .background(Palette.stone, in: Circle())
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                            if pillar != "mind" {
-                                Button("Complete \(item.0)", systemImage: "checkmark.circle") { complete(item) }
-                                    .labelStyle(.iconOnly).frame(width: 44, height: 44)
-                            }
-                        }.buttonStyle(.plain).padding(.horizontal, 12)
-                            .background(Palette.bone, in: RoundedRectangle(cornerRadius: 12))
+                        }
                     }
                     HStack {
                         TextField("Add your own", text: $custom)
                             .onSubmit(saveCustom)
-                        Button("Add", action: saveCustom).fontWeight(.bold)
+                        PRoundAction(label: "Add", systemImage: "plus", fill: .clear, ink: Palette.ink, action: saveCustom)
+                            .overlay(Circle().strokeBorder(Palette.ink, style: StrokeStyle(lineWidth: 1, dash: [3, 3])).frame(width: 32, height: 32))
                             .disabled(custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }.font(.prometheusSmall).padding(.top, 10).padding(.horizontal, 6)
+                    }
+                    .font(.prometheusSmall).padding(.leading, 14).padding(.trailing, 6).frame(minHeight: 56)
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.stone, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+                    .padding(.bottom, 24)
                 }
             }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
         }
         .padding(.horizontal, 16).padding(.top, 23)
         .foregroundStyle(Palette.ink).tint(Palette.ink)
         .presentationBackground(Palette.paper)
-        .presentationDetents([.height(478), .large])
+        .presentationDetents([.fraction(0.7), .large])
         .presentationDragIndicator(.visible)
         .sheet(item: $planningItem) { item in
             AgendaEdit(log: log, source: BodyDate.today,
@@ -295,7 +289,7 @@ struct NativeSoulView: View {
         let traits = ["Order", "Purpose", "Blessing others", "Discipline", "Courage", "Decisive action",
                       "Learning", "Self-awareness", "Mastery", "Connection", "Presence", "Creativity"]
         let date = BodyDate.today
-        let recent = (0..<7).flatMap { log.blocks(BodyDate.add(date, days: -$0)) }
+        let recent = (0..<30).flatMap { log.blocks(BodyDate.add(date, days: -$0)) }
         let planned = log.blocks(date).filter { $0["pillar"] as? String == "soul" }
         VStack(alignment: .leading, spacing: 12) {
             Text("SOUL").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
@@ -456,7 +450,7 @@ struct CloseDayView: View {
             Text("WHO DID YOU EMBODY TODAY?").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
             Text("Choose three stars to close the triangle.")
                 .font(.prometheusBody).foregroundStyle(Palette.stone)
-            SoulSky(names: traitsInOrder, selected: traits, counts: Array(repeating: 0, count: traitsInOrder.count)) { name in
+            SoulSky(names: traitsInOrder, selected: traits, counts: Array(repeating: 0, count: traitsInOrder.count), allLabels: true) { name in
                 if traits.contains(name) { traits.remove(name) }
                 else if traits.count < 3 { traits.insert(name) }
             }.frame(maxWidth: 350).frame(maxWidth: .infinity)
@@ -592,59 +586,107 @@ private struct SoulSky: View {
     let names: [String]
     let selected: Set<String>
     let counts: [Int]
+    /// Show every trait name (check-in). Otherwise only the weakest trait and the chosen stars are named.
+    var allLabels = false
     let choose: (String) -> Void
     private let gold = Color(hex: "#FFB000")
+    private static let short = ["Blessing others": "Blessing", "Decisive action": "Decisive", "Self-awareness": "Self-aware"]
 
     var body: some View {
         GeometryReader { proxy in
             let dimension = min(proxy.size.width, proxy.size.height)
             let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
+            let radius = dimension * 0.34
             let points = names.indices.map { i in
                 let angle = Double(i * 30 - 75) * .pi / 180
-                return CGPoint(x: center.x + cos(angle) * dimension * 0.34,
-                               y: center.y + sin(angle) * dimension * 0.34)
+                return CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
             }
+            let peak = max(1, counts.max() ?? 0)
+            let lived = counts.indices.filter { counts[$0] > 0 }
+            let hasShape = lived.count >= 3
+            let weakest = !lived.isEmpty ? counts.indices.min { counts[$0] < counts[$1] } : nil
             let archetypes = ["King", "Warrior", "Magician", "Lover"]
             ForEach(archetypes.indices, id: \.self) { i in
-                let mid = Double(i * 90 - 45) * .pi / 180
                 Path { path in
                     path.addArc(center: center, radius: dimension * 0.46, startAngle: .degrees(Double(i * 90 - 82)),
                                 endAngle: .degrees(Double(i * 90 - 8)), clockwise: false)
                 }.stroke(Palette.charcoal, lineWidth: 1)
-                Text(archetypes[i].uppercased()).font(.system(size: 8, weight: .bold))
-                    .tracking(0.5).foregroundStyle(gold)
-                    .position(x: center.x + cos(mid) * dimension * 0.47,
-                              y: center.y + sin(mid) * dimension * 0.47)
+                CurvedLabel(text: archetypes[i].uppercased(), center: center, radius: dimension * 0.49,
+                            degrees: Double(i * 90 - 45), color: gold)
             }
-            let progress = points.enumerated().map { i, p in
-                let scale = 0.15 + 0.85 * min(1, Double(counts[i]) / 3)
-                return CGPoint(x: center.x + (p.x - center.x) * scale, y: center.y + (p.y - center.y) * scale)
+            if hasShape {
+                // The shape of the last 30 days: each star pulled out by how often that trait was lived.
+                let shape = lived.map { i -> CGPoint in
+                    let p = points[i]
+                    let scale = 0.35 + 0.65 * Double(counts[i]) / Double(peak)
+                    return CGPoint(x: center.x + (p.x - center.x) * scale, y: center.y + (p.y - center.y) * scale)
+                }
+                Path { path in path.addLines(shape); path.closeSubpath() }
+                    .fill(gold.opacity(0.14)).allowsHitTesting(false)
+                Path { path in path.addLines(shape); path.closeSubpath() }
+                    .stroke(gold.opacity(0.35), lineWidth: 4).blur(radius: 3).allowsHitTesting(false)
+                Path { path in path.addLines(shape); path.closeSubpath() }
+                    .stroke(gold, style: StrokeStyle(lineWidth: 1.4, lineJoin: .round)).allowsHitTesting(false)
             }
-            Path { path in path.addLines(progress); path.closeSubpath() }
-                .fill(gold.opacity(0.10)).allowsHitTesting(false)
-            Path { path in path.addLines(progress); path.closeSubpath() }
-                .stroke(gold.opacity(0.3), lineWidth: 4).blur(radius: 3).allowsHitTesting(false)
-            Path { path in path.addLines(progress); path.closeSubpath() }
-                .stroke(gold, lineWidth: 1.4).allowsHitTesting(false)
             let triangle = names.indices.filter { selected.contains(names[$0]) }.map { points[$0] }
             if triangle.count > 1 {
-                Path { path in path.addLines(triangle); path.closeSubpath() }
-                    .stroke(gold.opacity(0.55), style: StrokeStyle(lineWidth: 1.4, dash: [3, 3]))
+                Path { path in path.addLines(triangle); if triangle.count == 3 { path.closeSubpath() } }
+                    .stroke(gold, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                    .shadow(color: gold.opacity(0.6), radius: 6)
                     .allowsHitTesting(false)
+                if triangle.count == 3 {
+                    Path { path in path.addLines(triangle); path.closeSubpath() }
+                        .fill(gold.opacity(0.12)).allowsHitTesting(false)
+                }
             }
             ForEach(names.indices, id: \.self) { index in
                 let name = names[index]
+                let chosen = selected.contains(name)
+                let isWeakest = index == weakest && !allLabels
+                let lit = counts[index] > 0 || chosen
                 Button { choose(name) } label: {
                     VStack(spacing: 3) {
-                        Circle().fill(counts[index] > 0 || selected.contains(name) ? gold : Palette.stone)
-                            .frame(width: counts[index] > 0 ? 11 : 7, height: counts[index] > 0 ? 11 : 7)
-                        Text(["Blessing others": "Blessing", "Decisive action": "Decisive", "Self-awareness": "Self-aware"][name] ?? name).font(.system(size: 9, weight: .medium))
-                            .lineLimit(1).foregroundStyle(.white)
-                    }.frame(width: 55, height: 44).contentShape(Rectangle())
+                        ZStack {
+                            if isWeakest { Circle().fill(Palette.ember.opacity(0.35)).frame(width: 22, height: 22).blur(radius: 4) }
+                            Circle().fill(isWeakest ? Palette.ember : lit ? gold : Palette.stone)
+                                .frame(width: chosen ? 12 : lit ? 9 : 6, height: chosen ? 12 : lit ? 9 : 6)
+                        }.frame(height: 14)
+                        if allLabels || chosen || isWeakest {
+                            Text(Self.short[name] ?? name).font(.system(size: 9, weight: isWeakest ? .bold : .medium))
+                                .lineLimit(1).foregroundStyle(isWeakest ? Palette.ember : chosen ? gold : .white)
+                        } else {
+                            Color.clear.frame(height: 11)
+                        }
+                    }.frame(width: 58, height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).position(points[index])
-                .accessibilityLabel(name)
+                .buttonStyle(.plain).position(x: points[index].x, y: points[index].y + 6)
+                .accessibilityLabel(name + (isWeakest ? ", needs work" : "") + (chosen ? ", chosen" : ""))
+                .accessibilityValue("\(counts[index]) in the last 30 days")
             }
         }.aspectRatio(1, contentMode: .fit)
+    }
+}
+
+/// Text set along a circle, centred on an angle; reads left-to-right on both the top and bottom halves.
+private struct CurvedLabel: View {
+    let text: String
+    let center: CGPoint
+    let radius: CGFloat
+    let degrees: Double
+    let color: Color
+
+    var body: some View {
+        let characters = Array(text)
+        let step = 8.2 / Double(radius) * 180 / .pi
+        let bottom = sin(degrees * .pi / 180) > 0
+        ForEach(characters.indices, id: \.self) { i in
+            let offset = (Double(i) - Double(characters.count - 1) / 2) * step
+            let angle = bottom ? degrees - offset : degrees + offset
+            let radians = angle * .pi / 180
+            Text(String(characters[i])).font(.system(size: 9, weight: .bold)).foregroundStyle(color)
+                .rotationEffect(.degrees(bottom ? angle - 90 : angle + 90))
+                .position(x: center.x + cos(radians) * radius, y: center.y + sin(radians) * radius)
+        }
+        .accessibilityHidden(true)
     }
 }
