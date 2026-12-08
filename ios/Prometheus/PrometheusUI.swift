@@ -255,3 +255,54 @@ extension Font {
         .custom("Archivo-Regular", size: size, relativeTo: .largeTitle)
     }
 }
+
+/// Uppercase tracked section label used inside sheets.
+struct PSectionLabel: View {
+    let text: String
+    var trailing: String? = nil
+    var body: some View {
+        HStack {
+            Text(text.uppercased())
+            Spacer()
+            if let trailing { Text(trailing) }
+        }
+        .font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.muted)
+        .padding(.top, 6)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Bone text field with a small label above.
+struct PField: View {
+    let label: String
+    @Binding var text: String
+    var prompt = ""
+    var keyboard: UIKeyboardType = .default
+    var axis: Axis = .horizontal
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label.uppercased()).font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.muted)
+            TextField(prompt.isEmpty ? label : prompt, text: $text, axis: axis)
+                .keyboardType(keyboard)
+                .font(.prometheusBody)
+                .padding(.horizontal, 14).frame(minHeight: 48)
+                .background(Palette.bone, in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+/// Label/value line inside a bone card.
+struct PValueRow: View {
+    let label: String
+    let value: String
+    var body: some View {
+        HStack {
+            Text(label).font(.prometheusSmall)
+            Spacer()
+            Text(value).font(.prometheusSmall.bold()).monospacedDigit()
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+}

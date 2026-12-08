@@ -36,8 +36,12 @@ struct BodyToolView: View {
 
     var body: some View {
         Group {
-            if tool == .steps { stepsForm }
-            else { standardForm }
+            switch tool {
+            case .steps: stepsForm
+            case .weight: weightSheet
+            case .sleep: sleepSheet
+            case .review: standardForm
+            }
         }
         .presentationDragIndicator(.visible)
         .onAppear {
@@ -49,12 +53,7 @@ struct BodyToolView: View {
     private var standardForm: some View {
         NavigationStack {
             Form {
-                switch tool {
-                case .weight: weightForm
-                case .sleep: sleepForm
-                case .steps: EmptyView()
-                case .review: reviewForm
-                }
+                reviewForm
             }
             .scrollContentBackground(.hidden)
             .background(Palette.bone)
@@ -65,7 +64,7 @@ struct BodyToolView: View {
         }
     }
 
-    private var weightForm: some View {
+    private var weightSheet: some View {
         let weights = log.root["weights"] as? [String: Double] ?? [:]
         let points = weights.keys.sorted().suffix(42).compactMap { key in
             BodyDate.date(key).flatMap { date in weights[key].map { (date, $0) } }
@@ -78,88 +77,120 @@ struct BodyToolView: View {
         let average = recent.isEmpty ? nil : recent.reduce(0, +) / Double(recent.count)
         let change = previous.isEmpty ? nil : average.map { previous.reduce(0, +) / Double(previous.count) - $0 }
         let loggingDays = days.filter { day in weights[day] != nil }.count
-        let foodDays = days.filter { day in (log.food[day] ?? []).contains { ($0["kcal"] as? Double ?? 0) > 0 } }.count
+        let foodDays = days.filter { day in (log.food[day] ?? []).contains { ($0["kcal"] as? Double ?? Double($0["kcal"] as? Int ?? 0)) > 0 } }.count
         let targetLifts = log.liftingTarget
-        return Group {
+        let valid = decimal(number).map { $0 > 0 && $0 <= 1500 } ?? false
+        let one = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(1))
+        return PSheet(kicker: "Body", title: "Weight") {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                TextField("0.0", text: $number).keyboardType(.decimalPad)
+                    .font(.prometheusStat(64)).monospacedDigit()
+                    .accessibilityLabel("Weight in pounds")
+                Text("LB").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.muted)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(Palette.bone, in: RoundedRectangle(cornerRadius: 16))
+            datePicker.font(.prometheusSmall)
             if !points.isEmpty {
-                Section("Trend") {
-                    Chart(points.indices, id: \.self) { i in
-                        LineMark(x: .value("Date", points[i].0), y: .value("Weight", points[i].1))
-                        PointMark(x: .value("Date", points[i].0), y: .value("Weight", points[i].1))
-                    }.foregroundStyle(Palette.ember).chartYScale(domain: .automatic(includesZero: false)).frame(height: 160)
-                    if let average {
-                        LabeledContent("7-day average", value: "\(average.formatted(.number.precision(.fractionLength(1)))) lb")
-                        LabeledContent("To goal", value: "\(max(0, average - target).formatted(.number.precision(.fractionLength(1)))) lb")
-                        if weeklyPace > 0, average > target {
-                            let remaining = (average - target) / weeklyPace * 7
-                            if remaining.isFinite && remaining <= 36_500,
-                               let date = BodyDate.date(BodyDate.add(today, days: Int(remaining.rounded(.up)))) {
-                                LabeledContent("At planned pace", value: date.formatted(date: .abbreviated, time: .omitted))
-                            }
-                        }
-                    }
-                    if let change {
-                        LabeledContent("Weekly pace", value: change >= weeklyPace - 0.25 ? "On pace" : change >= weeklyPace * 0.6 ? "Close" : "Behind")
-                    }
+                HStack(alignment: .top) {
+                    PStat(value: average.map { $0.formatted(one) } ?? "–", label: "7-day avg",
+                          delta: change.map { ($0 >= 0 ? "↓" : "↑") + abs($0).formatted(one) + " lb/wk" },
+                          deltaColor: Color(hex: "#C98A00"), size: 30)
+                    Spacer()
+                    PStat(value: average.map { max(0, $0 - target).formatted(one) } ?? "–", label: "To goal",
+                          delta: change.map { $0 >= weeklyPace - 0.25 ? "On pace" : $0 >= weeklyPace * 0.6 ? "Close" : "Behind" },
+                          deltaColor: change.map { $0 >= weeklyPace - 0.25 } == true ? Color(hex: "#13A06F") : Palette.ember, size: 30)
+                    Spacer()
                 }
+                Chart(points.indices, id: \.self) { i in
+                    LineMark(x: .value("Date", points[i].0), y: .value("Weight", points[i].1))
+                        .interpolationMethod(.catmullRom)
+                    PointMark(x: .value("Date", points[i].0), y: .value("Weight", points[i].1)).symbolSize(18)
+                }
+                .foregroundStyle(Palette.ember)
+                .chartYScale(domain: .automatic(includesZero: false))
+                .frame(height: 150)
+                .padding(12).background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
             }
-            Section("Weigh in") {
-                datePicker
-                TextField("Weight in pounds", text: $number).keyboardType(.decimalPad)
-                Button("Save weigh-in") {
-                    if let value = decimal(number), log.setNumber(value, field: "weights", on: key) { dismiss() }
-                }.disabled(decimal(number).map { $0 <= 0 || $0 > 1500 } ?? true)
+            PSectionLabel(text: "This week")
+            VStack(spacing: 2) {
+                PValueRow(label: "Weigh-ins", value: "\(loggingDays)/6")
+                PValueRow(label: "Food logged", value: "\(foodDays)/6")
+                PValueRow(label: "Lifting days", value: "\(log.liftDays(in: days))/\(targetLifts)")
+                PValueRow(label: plan["small"] as? String ?? "Coffee treat",
+                          value: loggingDays >= 6 && foodDays >= 6 && log.liftDays(in: days) >= targetLifts ? "Earned" : "In progress")
+                PValueRow(label: plan["big"] as? String ?? "$25 to the gear fund",
+                          value: change.map { $0 >= weeklyPace - 0.25 } == true ? "On pace" : "In progress")
             }
-            Section("This week") {
-                LabeledContent("Weigh-ins", value: "\(loggingDays)/6")
-                LabeledContent("Food logged", value: "\(foodDays)/6")
-                LabeledContent("Lifting days", value: "\(log.liftDays(in: days))/\(targetLifts)")
-                LabeledContent(plan["small"] as? String ?? "Coffee treat",
-                               value: loggingDays >= 6 && foodDays >= 6 && log.liftDays(in: days) >= targetLifts ? "Earned" : "In progress")
-                LabeledContent(plan["big"] as? String ?? "$25 to the gear fund",
-                               value: change.map { $0 >= weeklyPace - 0.25 } == true ? "On pace" : "In progress")
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 10) {
+                    PField(label: "Goal weight (lb)", text: $goal, keyboard: .decimalPad)
+                    PField(label: "Weekly pace (lb)", text: $pace, keyboard: .decimalPad)
+                    PStepper(label: "Weekly lifting goal", value: $workouts, range: 1...7, unit: "days")
+                    PField(label: "Maintenance calories", text: $maintenance, keyboard: .numberPad)
+                    PField(label: "Minimum daily calories", text: $calorieFloor, keyboard: .numberPad)
+                    PField(label: "Weekly habit reward", text: $smallReward)
+                    PField(label: "Pace reward", text: $bigReward)
+                    PField(label: "Missed-log tasks · one per line", text: $tasks, axis: .vertical)
+                    PPrimaryButton(title: "Save plan", fill: Palette.charcoal,
+                                   enabled: (decimal(goal).map { $0 > 0 && $0 <= 1500 } ?? false) && (decimal(pace).map { $0 >= 0 && $0 <= 10 } ?? false),
+                                   action: savePlan)
+                }.padding(.top, 8)
+            } label: {
+                Text("PLAN & TARGETS").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.muted)
             }
-            Section("Target") {
-                TextField("Goal weight (lb)", text: $goal).keyboardType(.decimalPad)
-                TextField("Weekly pace (lb)", text: $pace).keyboardType(.decimalPad)
-                PStepper(label: "Weekly lifting goal", value: $workouts, range: 1...7, unit: "days")
-                TextField("Maintenance calories", text: $maintenance).keyboardType(.numberPad)
-                TextField("Minimum daily calories", text: $calorieFloor).keyboardType(.numberPad)
-                TextField("Weekly habit reward", text: $smallReward)
-                TextField("Pace reward", text: $bigReward)
-                TextField("Missed-log tasks · one per line", text: $tasks, axis: .vertical)
-                Button("Save weight plan") {
-                    guard let target = decimal(goal), let speed = decimal(pace),
-                          let maint = Int(maintenance), let floor = Int(calorieFloor),
-                          (1...100_000).contains(maint), (1...maint).contains(floor) else { return }
-                    if log.update({ root in
-                        var plan = root["plan"] as? [String: Any] ?? [
-                            "maint": 3150, "floor": 1800, "workouts": 5, "small": "Coffee treat",
-                            "big": "$25 to the gear fund", "wh": ["Take a walk", "Tidy your desk", "Do the dishes"]]
-                        plan["goal"] = target
-                        plan["pace"] = speed
-                        plan["workouts"] = workouts
-                        plan["maint"] = maint
-                        plan["floor"] = floor
-                        plan["small"] = smallReward
-                        plan["big"] = bigReward
-                        plan["wh"] = tasks.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                        root["plan"] = plan
-                    }) { dismiss() }
-                }.disabled(!(decimal(goal).map { $0 > 0 && $0 <= 1500 } ?? false) || !(decimal(pace).map { $0 >= 0 && $0 <= 10 } ?? false))
+            .padding(.top, 6)
+        } footer: {
+            PPrimaryButton(title: "Save weigh-in", enabled: valid) {
+                if let value = decimal(number), log.setNumber(value, field: "weights", on: key) { dismiss() }
             }
         }
     }
 
-    private var sleepForm: some View {
-        Section {
-            datePicker
-            DatePicker("Bedtime", selection: $bedtime, displayedComponents: .hourAndMinute)
-                .environment(\.locale, Locale(identifier: "en_US"))
-            DatePicker("Wake time", selection: $wake, displayedComponents: .hourAndMinute)
-                .environment(\.locale, Locale(identifier: "en_US"))
-            PChips(label: "Quality", value: $quality, low: "Rough", high: "Great")
-            Button("Save sleep") {
+    private func savePlan() {
+        guard let target = decimal(goal), let speed = decimal(pace),
+              let maint = Int(maintenance), let floor = Int(calorieFloor),
+              (1...100_000).contains(maint), (1...maint).contains(floor) else { return }
+        if log.update({ root in
+            var plan = root["plan"] as? [String: Any] ?? [
+                "maint": 3150, "floor": 1800, "workouts": 5, "small": "Coffee treat",
+                "big": "$25 to the gear fund", "wh": ["Take a walk", "Tidy your desk", "Do the dishes"]]
+            plan["goal"] = target
+            plan["pace"] = speed
+            plan["workouts"] = workouts
+            plan["maint"] = maint
+            plan["floor"] = floor
+            plan["small"] = smallReward
+            plan["big"] = bigReward
+            plan["wh"] = tasks.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            root["plan"] = plan
+        }) { dismiss() }
+    }
+
+    private var sleepSheet: some View {
+        let bed = BodyDate.minutes(bedtime), up = BodyDate.minutes(wake)
+        let length = (up - bed + 1440) % 1440
+        return PSheet(kicker: "Body", title: "Sleep", detents: [.large]) {
+            PStat(value: "\(length / 60)H \(length % 60)M", label: "Time asleep", size: 56)
+            datePicker.font(.prometheusSmall)
+            VStack(spacing: 0) {
+                DatePicker("Bedtime", selection: $bedtime, displayedComponents: .hourAndMinute)
+                    .environment(\.locale, Locale(identifier: "en_US"))
+                    .padding(.vertical, 4)
+                Divider().overlay(Palette.stone)
+                DatePicker("Woke up", selection: $wake, displayedComponents: .hourAndMinute)
+                    .environment(\.locale, Locale(identifier: "en_US"))
+                    .padding(.vertical, 4)
+            }
+            .font(.prometheusBody)
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
+            PChips(label: "Quality", value: $quality, low: "Rough", high: "Great",
+                   selectedFill: Color(hex: "#1B2A78"))
+        } footer: {
+            PPrimaryButton(title: "Save sleep") {
                 if log.updateDay(key, { $0["sleep"] = ["bed": BodyDate.minutes(bedtime), "wake": BodyDate.minutes(wake), "quality": quality] }) { dismiss() }
             }
         }
