@@ -18,6 +18,7 @@ private struct BackupDocument: FileDocument {
 }
 
 struct BackupView: View {
+    var onImport: () -> Void = {}
     @State private var stored: BackupSnapshot?
     @State private var candidate: BackupSnapshot?
     @State private var importing = false
@@ -111,6 +112,7 @@ struct BackupView: View {
             try BackupStorage.appStorage().save(backup)
             stored = backup
             candidate = nil
+            onImport()
             message = "Backup imported."
         } catch {
             candidate = nil

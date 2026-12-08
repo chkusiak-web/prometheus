@@ -94,10 +94,28 @@ export const plannedLiftOn = (s: State, day: string) =>
 const KEY = 'prometheus:v1'
 const EMPTY_DAY: Day = { blocks: [] }
 
+/** The iPhone app can save blocks with no start time ("Not yet"). Give them a slot after the day's last block. */
+function withStarts(s: State): State {
+  let changed = false
+  const days: State['days'] = {}
+  for (const [k, d] of Object.entries(s.days)) {
+    if (!d || !Array.isArray(d.blocks) || d.blocks.every(b => Number.isFinite(b.start))) { days[k] = d; continue }
+    changed = true
+    let next = Math.max(9 * 60, ...d.blocks.filter(b => Number.isFinite(b.start)).map(b => b.start + (b.len || 30)))
+    const blocks = d.blocks.map(b => {
+      if (Number.isFinite(b.start)) return b
+      const start = Math.min(next, 23 * 60 + 45); next = start + (b.len || 30)
+      return { ...b, start, len: b.len || 30 }
+    })
+    days[k] = { ...d, blocks: [...blocks].sort((x, y) => x.start - y.start) }
+  }
+  return changed ? { ...s, days } : s
+}
+
 function load(): State {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || '')
-    if (s && s.v === 1 && s.days) return s
+    if (s && s.v === 1 && s.days && typeof s.days === 'object') return withStarts(s)
   } catch { /* first run */ }
   return { v: 1, days: {} }
 }
@@ -243,8 +261,8 @@ export const actions = {
   },
   importAll(json: string) {
     const s = JSON.parse(json)
-    if (!s || s.v !== 1 || typeof s.days !== 'object') throw new Error('Not a Prometheus backup')
-    set(s)
+    if (!s || s.v !== 1 || !s.days || typeof s.days !== 'object') throw new Error('Not a Prometheus backup')
+    set(withStarts(s))
   },
   exportAll: () => JSON.stringify(state, null, 1),
 }

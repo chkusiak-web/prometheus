@@ -25,12 +25,22 @@ final class NativeLog {
     func update(_ change: (inout [String: Any]) throws -> Void) -> Bool {
         do {
             guard let storage else { throw CocoaError(.fileWriteUnknown) }
+            // Start from what is on disk, not from memory: a backup import (Hero → Settings)
+            // writes the file directly, and an edit made from a stale copy would overwrite it.
             var next = root
+            if let snapshot = try storage.load() {
+                guard let disk = try JSONSerialization.jsonObject(with: snapshot.data) as? [String: Any]
+                else { throw CocoaError(.fileReadCorruptFile) }
+                next = disk
+            }
+            root = next
             try change(&next)
             if next["since"] == nil { next["since"] = BodyDate.today }
             let data = try JSONSerialization.data(withJSONObject: next, options: [.sortedKeys])
             try storage.save(BackupSnapshot(data: data))
-            root = next
+            // Keep the parsed JSON, not the Swift values the change wrote, so readers see the
+            // same NSNumber-backed values they get after a relaunch (Int and Double casts both work).
+            root = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? next
             return true
         } catch {
             self.error = error.localizedDescription

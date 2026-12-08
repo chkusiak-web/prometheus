@@ -45,7 +45,7 @@ struct NativeHeroView: View {
                         switch selected {
                         case .quest: questEditor
                         case .goals: goalsPanel
-                        case .settings: BackupView()
+                        case .settings: BackupView(onImport: log.reload)
                         case .mind, .body, .soul: detail(selected)
                         }
                     }
