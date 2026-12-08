@@ -84,6 +84,8 @@ struct NativeTodayView: View {
     @State private var adding = false
     @State private var editing: AgendaBlock?
     @State private var acting: AgendaBlock?
+    @State private var pendingEdit: AgendaBlock?
+    @State private var swipe: CGFloat = 0
     @State private var closing = false
     @State private var review = false
     @State private var wonMoment = false
@@ -111,14 +113,14 @@ struct NativeTodayView: View {
         .frame(maxWidth: .infinity)
         .sheet(isPresented: $adding) { AgendaEdit(log: log, source: today) }
         .sheet(item: $editing) { AgendaEdit(log: log, block: $0, source: today) }
+        .onChange(of: acting == nil) { _, closed in
+            if closed, let next = pendingEdit { pendingEdit = nil; editing = next }
+        }
         .sheet(isPresented: $review) { BodyToolView(log: log, tool: .review) }
         .fullScreenCover(isPresented: $closing) { CloseDayView(log: log) }
-        .confirmationDialog(acting.flatMap { $0.raw["name"] as? String } ?? "Block",
-                            isPresented: Binding(get: { acting != nil }, set: { if !$0 { acting = nil } }),
-                            titleVisibility: .visible, presenting: acting) { block in
-            let done = block.raw["done"] as? Bool == true
-            Button(done ? "Mark not done" : "Done") { toggle(block.id) }
-            Button("Edit") { editing = block }
+        .sheet(item: $acting) { block in
+            BlockActions(block: block, done: { toggle(block.id) }, edit: { pendingEdit = block },
+                         change: { change in log.updateBlocks(today) { change(&$0) } })
         }
         .overlay { if wonMoment { wonOverlay } }
     }
@@ -246,7 +248,7 @@ struct NativeTodayView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(upNextLabel(next)).font(.prometheusLabel).tracking(0.9).opacity(0.85)
                         FitTitle(text: next["name"] as? String ?? "Block", color: ink)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Button { toggle(block.id) } label: {
                     Image(systemName: "checkmark").font(.system(size: 20, weight: .bold))
@@ -260,6 +262,14 @@ struct NativeTodayView: View {
             .foregroundStyle(ink)
             .padding(.vertical, 14).padding(.leading, 16).padding(.trailing, 14)
             .background(fill, in: RoundedRectangle(cornerRadius: 20))
+            .offset(x: swipe)
+            .gesture(DragGesture(minimumDistance: 24)
+                .onChanged { value in if abs(value.translation.width) > abs(value.translation.height) { swipe = max(0, value.translation.width) } }
+                .onEnded { value in
+                    if value.translation.width > 110 { toggle(block.id) }
+                    withAnimation(.spring(duration: 0.3)) { swipe = 0 }
+                })
+            .accessibilityHint("Swipe right to mark done")
         } else {
             HStack {
                 Text(blocks.isEmpty ? "Nothing planned" : "All done").font(.prometheusHeadline)
@@ -468,6 +478,21 @@ struct NativeTodayView: View {
             .opacity(done ? 0.45 : 1)
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if let item = AgendaBlock(block) {
+                Button(done ? "Mark not done" : "Done", systemImage: "checkmark") { toggle(item.id) }
+                Button("Move 30 min later", systemImage: "arrow.down") {
+                    log.updateBlocks(today) { BlockActions.shift(item.id, by: 30, in: &$0) }
+                }
+                Button("Extend 15 min", systemImage: "arrow.up.and.down") {
+                    log.updateBlocks(today) { BlockActions.extend(item.id, by: 15, in: &$0) }
+                }
+                Button("Edit", systemImage: "pencil") { editing = item }
+                Button("Delete", systemImage: "trash", role: .destructive) {
+                    log.updateBlocks(today) { $0.removeAll { $0["id"] as? String == item.id } }
+                }
+            }
+        }
         .accessibilityLabel("\(name), \((block["start"] as? Int).map(TodayFormat.time) ?? "not yet"), \(TodayFormat.length(len))\(done ? ", done" : "")")
     }
 
@@ -576,5 +601,79 @@ private struct FitTitle: UIViewRepresentable {
             .font: font, .paragraphStyle: paragraph, .foregroundColor: UIColor(color),
             .baselineOffset: -size * 0.05
         ])
+    }
+}
+
+
+/// Paper action sheet for a timeline block: Done, Move, Extend, Duplicate, Edit, Delete.
+struct BlockActions: View {
+    @Environment(\.dismiss) private var dismiss
+    let block: AgendaBlock
+    let done: () -> Void
+    let edit: () -> Void
+    let change: ((inout [[String: Any]]) -> Void) -> Void
+    @State private var confirmDelete = false
+
+    var body: some View {
+        let isDone = block.raw["done"] as? Bool == true
+        let start = block.raw["start"] as? Int
+        let len = block.raw["len"] as? Int ?? 30
+        let pillar = block.raw["pillar"] as? String
+        let kicker = [start.map { TodayFormat.time($0) + "–" + TodayFormat.time($0 + len) } ?? "Not yet timed",
+                      TodayFormat.length(len), pillar == "todo" ? "To-do" : (pillar ?? "").capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
+        PSheet(kicker: kicker, title: block.raw["name"] as? String ?? "Block", detents: [.height(560), .large]) {
+            PPrimaryButton(title: isDone ? "Mark not done" : "Done",
+                           fill: isDone ? Palette.charcoal : pillar == "todo" ? Palette.muted : Palette.pillar(pillar),
+                           ink: pillar == "soul" && !isDone ? Palette.ink : .white) { done(); dismiss() }
+            VStack(spacing: 6) {
+                if start != nil {
+                    row("Move", meta: "30 min later", icon: "arrow.down") { BlockActions.shift(block.id, by: 30, in: &$0) }
+                    row("Move earlier", meta: "30 min earlier", icon: "arrow.up") { BlockActions.shift(block.id, by: -30, in: &$0) }
+                }
+                row("Extend", meta: "Add 15 min", icon: "plus") { BlockActions.extend(block.id, by: 15, in: &$0) }
+                row("Duplicate", meta: "Right after this one", icon: "plus.square.on.square") { blocks in
+                    guard let i = blocks.firstIndex(where: { $0["id"] as? String == block.id }) else { return }
+                    var copy = blocks[i]
+                    copy["id"] = UUID().uuidString
+                    copy["done"] = false
+                    copy["doneAt"] = nil
+                    if let start = copy["start"] as? Int { copy["start"] = min(1680 - len, start + len) }
+                    blocks.insert(copy, at: i + 1)
+                }
+                PRow(title: "Edit", meta: "Name, time, length") {
+                    PRoundAction(label: "Edit", systemImage: "pencil") { edit(); dismiss() }
+                }
+                PRow(title: confirmDelete ? "Tap again to delete" : "Delete", meta: "Removes it from today",
+                     fill: Palette.ember.opacity(confirmDelete ? 0.22 : 0.10)) {
+                    PRoundAction(label: "Delete", systemImage: "trash", fill: Palette.ember) {
+                        if confirmDelete {
+                            change { $0.removeAll { $0["id"] as? String == block.id } }
+                            dismiss()
+                        } else { confirmDelete = true }
+                    }
+                }
+                .foregroundStyle(Palette.ember)
+            }
+        }
+        .sensoryFeedback(.warning, trigger: confirmDelete)
+    }
+
+    private func row(_ title: String, meta: String, icon: String, _ apply: @escaping (inout [[String: Any]]) -> Void) -> some View {
+        PRow(title: title, meta: meta) {
+            PRoundAction(label: title, systemImage: icon) { change(apply); dismiss() }
+        }
+    }
+
+    static func shift(_ id: String, by minutes: Int, in blocks: inout [[String: Any]]) {
+        guard let i = blocks.firstIndex(where: { $0["id"] as? String == id }), let start = blocks[i]["start"] as? Int else { return }
+        let len = blocks[i]["len"] as? Int ?? 30
+        blocks[i]["start"] = min(1680 - len, max(0, start + minutes))
+        blocks.sort { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
+    }
+
+    static func extend(_ id: String, by minutes: Int, in blocks: inout [[String: Any]]) {
+        guard let i = blocks.firstIndex(where: { $0["id"] as? String == id }) else { return }
+        let start = blocks[i]["start"] as? Int ?? 0
+        blocks[i]["len"] = min(1680 - start, min(360, (blocks[i]["len"] as? Int ?? 30) + minutes))
     }
 }
