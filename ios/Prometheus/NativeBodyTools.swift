@@ -155,7 +155,9 @@ struct BodyToolView: View {
         Section {
             datePicker
             DatePicker("Bedtime", selection: $bedtime, displayedComponents: .hourAndMinute)
+                .environment(\.locale, Locale(identifier: "en_US"))
             DatePicker("Wake time", selection: $wake, displayedComponents: .hourAndMinute)
+                .environment(\.locale, Locale(identifier: "en_US"))
             PChips(label: "Quality", value: $quality, low: "Rough", high: "Great")
             Button("Save sleep") {
                 if log.updateDay(key, { $0["sleep"] = ["bed": BodyDate.minutes(bedtime), "wake": BodyDate.minutes(wake), "quality": quality] }) { dismiss() }

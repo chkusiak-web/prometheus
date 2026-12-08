@@ -156,7 +156,7 @@ private struct EmotionCheckIn: View {
                         Button(corner.n, systemImage: "chevron.left") { self.corner = nil; word = nil }
                             .font(.prometheusSmall.bold()).buttonStyle(.plain)
                     } else {
-                        Text("CHECK-IN · " + Date.now.formatted(date: .omitted, time: .shortened))
+                        Text("CHECK-IN · " + TodayFormat.time(BodyDate.minutes(Date())))
                             .font(.prometheusLabel).foregroundStyle(Palette.muted)
                     }
                     Spacer()

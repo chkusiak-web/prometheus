@@ -285,10 +285,6 @@ private struct PrometheusRootView: View {
         Label { Text(title).foregroundStyle(Palette.ink) } icon: { Image(systemName: symbol).foregroundStyle(color) }
     }
 
-    private func blockTimeLabel(_ minutes: Int) -> String {
-        let date = Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(minutes % 1440) * 60)
-        return date.formatted(.dateTime.hour().minute())
-    }
 
     private var tabBar: some View {
         HStack(spacing: 0) {

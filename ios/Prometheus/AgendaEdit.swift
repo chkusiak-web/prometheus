@@ -161,8 +161,7 @@ struct AgendaEdit: View {
     }
 
     static func timeLabel(_ minutes: Int) -> String {
-        let base = Calendar.current.startOfDay(for: .now)
-        return base.addingTimeInterval(Double(minutes % 1440) * 60).formatted(.dateTime.hour().minute())
+        TodayFormat.time(minutes)
     }
 
     private func save(copy: Bool) {
