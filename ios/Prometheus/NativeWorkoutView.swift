@@ -12,6 +12,7 @@ struct NativeWorkoutView: View {
     @State private var removed: Set<Int> = []
     @State private var added: [LiftPrescription] = []
     @State private var adding = false
+    @State private var summary: NativeRun?
 
     private let today = BodyDate.today
     private var dates: [String] { NativeTraining.dates(in: log.root, today: today) }
@@ -37,7 +38,9 @@ struct NativeWorkoutView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let run, !run.ex.isEmpty {
+            if let summary {
+                finishSummary(summary)
+            } else if let run, !run.ex.isEmpty {
                 runner(run)
             } else {
                 HStack {
@@ -86,9 +89,9 @@ struct NativeWorkoutView: View {
             }
         }
         .foregroundStyle(Palette.ink)
-        .background((run == nil ? Palette.paper : Palette.ink).ignoresSafeArea())
+        .background((run == nil && summary == nil ? Palette.paper : Palette.ink).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .preferredColorScheme(run == nil ? .light : .dark)
+        .preferredColorScheme(run == nil && summary == nil ? .light : .dark)
         .sheet(isPresented: $showingSchedule) { TrainingSchedule(log: log, today: today) }
         .onAppear { run = log.decode(log.root["run"], as: NativeRun.self) }
         .confirmationDialog("Discard this workout?", isPresented: $discard) {
@@ -316,28 +319,106 @@ struct NativeWorkoutView: View {
                     let left = max(0, Int(ceil((end - context.date.timeIntervalSince1970 * 1000) / 1000)))
                     if left > 0 {
                         let duration = max(1, exercise.restSeconds ?? 60)
+                        let upcoming = exercise.sets.first { !$0.done }
                         ZStack {
-                            Palette.ink.ignoresSafeArea()
-                            VStack(spacing: 24) {
-                                Text("REST").font(.prometheusLabel).foregroundStyle(Palette.stone)
+                            Palette.ink.opacity(0.97).ignoresSafeArea()
+                            VStack(spacing: 18) {
+                                Spacer()
                                 ZStack {
-                                    Circle().strokeBorder(Palette.charcoal, lineWidth: 9)
                                     Circle().trim(from: 0, to: min(1, Double(left) / Double(duration)))
-                                        .stroke(.white, style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                                        .rotationEffect(.degrees(-90)).padding(5)
-                                    Text(clockLabel(left)).font(.system(size: 55, weight: .black).monospacedDigit().width(.condensed))
-                                }.frame(width: 200, height: 200).accessibilityLabel("\(left) seconds remaining")
-                                Button("Skip rest") {
+                                        .stroke(.white, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                                        .rotationEffect(.degrees(-90))
+                                        .animation(.linear(duration: 1), value: left)
+                                    Text(clockLabel(left)).font(.prometheusStat(64)).monospacedDigit()
+                                        .contentTransition(.numericText(countsDown: true))
+                                }.frame(width: 200, height: 200)
+                                    .accessibilityElement().accessibilityLabel("Rest, \(left) seconds remaining")
+                                if let upcoming {
+                                    Text("Next · " + (kind.weighted ? "\(upcoming.w.formatted()) × \(upcoming.r)" : "\(upcoming.r) \(kind.unit)"))
+                                        .font(.prometheusSmall.bold()).foregroundStyle(Palette.stone)
+                                }
+                                Spacer()
+                                PPrimaryButton(title: "Skip", fill: .white, ink: Palette.ink) {
                                     var next = workout
                                     next.restUntil = nil
                                     persist(next)
-                                }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
-                            }
+                                }
+                                Button {
+                                    var next = workout
+                                    next.restUntil = (next.restUntil ?? NativeTraining.now) + 15_000
+                                    persist(next)
+                                } label: {
+                                    Text("+15s").font(.prometheusSmall.bold()).underline().frame(minWidth: 64, minHeight: 36)
+                                }.buttonStyle(.plain).accessibilityLabel("Add 15 seconds")
+                            }.padding(.horizontal, 16).padding(.bottom, 8)
                         }.foregroundStyle(.white)
                     }
                 }
             }
         }
+    }
+
+    private func finishSummary(_ workout: NativeRun) -> some View {
+        let sets = workout.ex.flatMap { exercise in exercise.sets.filter { $0.done && $0.r > 0 } }
+        let volume = workout.ex.reduce(0.0) { total, exercise in
+            let weighted = (NativeTraining.library[exercise.name] ?? ExerciseKind(weighted: true)).weighted
+            return total + (weighted ? exercise.sets.filter(\.done).reduce(0) { $0 + $1.w * Double($1.r) } : 0)
+        }
+        let seconds = Int(((workout.endedAt ?? NativeTraining.now) - workout.startedAt) / 1000)
+        let earlier = prior.filter { $0.id != workout.id }
+        let records: [(String, Double)] = workout.ex.compactMap { exercise in
+            guard (NativeTraining.library[exercise.name] ?? ExerciseKind(weighted: true)).weighted,
+                  let best = exercise.sets.filter({ $0.done && $0.r > 0 }).map(\.w).max(), best > 0 else { return nil }
+            let before = earlier.flatMap { $0.ex.filter { $0.name == exercise.name }.flatMap(\.sets) }.filter(\.done).map(\.w)
+            guard !before.isEmpty, best > (before.max() ?? 0) else { return nil }
+            return (exercise.name, best)
+        }
+        var order: [String] = []
+        for exercise in workout.ex where exercise.sets.contains(where: \.done) {
+            for muscle in NativeTraining.muscles[exercise.name] ?? [] where !order.contains(muscle) { order.append(muscle) }
+        }
+        let primary = Set(workout.ex.compactMap { (NativeTraining.muscles[$0.name] ?? []).first })
+        let highlights = Dictionary(uniqueKeysWithValues: order.map { ($0, primary.contains($0) ? Palette.ember : Palette.ember.opacity(0.55)) })
+        return VStack(alignment: .leading, spacing: 14) {
+            Button { summary = nil; dismiss() } label: {
+                Image(systemName: "chevron.left").font(.system(size: 15, weight: .bold))
+                    .frame(width: 40, height: 40).background(Palette.charcoal, in: Circle())
+            }.buttonStyle(.plain).accessibilityLabel("Back")
+            Text(workout.name.uppercased()).font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+                summaryCard("Time", clockLabel(seconds), unit: nil)
+                summaryCard("Volume", volume.formatted(.number.precision(.fractionLength(0))), unit: "lb")
+                summaryCard("Sets", "\(sets.count)", unit: nil)
+                summaryCard("PRs", "\(records.count)", unit: nil)
+            }
+            HStack(alignment: .center, spacing: 14) {
+                HStack(spacing: 2) {
+                    MuscleFigure(back: false, highlights: highlights)
+                    MuscleFigure(back: true, highlights: highlights)
+                }.frame(width: 160, height: 170).accessibilityHidden(true)
+                FlowChips(items: order.prefix(6).map { ($0, primary.contains($0)) })
+            }
+            if !records.isEmpty {
+                Divider().overlay(Palette.charcoal)
+                ForEach(records, id: \.0) { record in
+                    HStack {
+                        Text(record.0).font(.prometheusSmall.bold())
+                        Spacer()
+                        Text("\(record.1.formatted()) · PR").font(.prometheusSmall.bold()).foregroundStyle(Color(hex: "#FFB000"))
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            PPrimaryButton(title: "Done", fill: .white, ink: Palette.ink) { summary = nil; dismiss() }
+        }
+        .padding(16).foregroundStyle(.white)
+        .sensoryFeedback(.success, trigger: workout.id)
+    }
+
+    private func summaryCard(_ label: String, _ value: String, unit: String?) -> some View {
+        PStat(value: value + (unit.map { " \($0)" } ?? ""), label: label, size: 32, ink: .white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14).background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 14))
     }
 
     /// Compact white-pill stepper: − value unit +.
@@ -450,7 +531,11 @@ struct NativeWorkoutView: View {
             day["blocks"] = blocks.sorted { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
             days[finished.day] = day
             root["days"] = days
-        }) { run = nil; pick(nil) }
+        }) {
+            summary = finished
+            run = nil
+            pick(nil)
+        }
     }
 }
 
@@ -533,4 +618,24 @@ struct TrainingSchedule: View {
         }
     }
 
+}
+
+
+/// Muscle chips for the finish screen: worked muscles in ember, supporting ones in charcoal.
+private struct FlowChips: View {
+    let items: [(String, Bool)]
+
+    var body: some View {
+        let rows = stride(from: 0, to: items.count, by: 2).map { Array(items[$0..<min($0 + 2, items.count)]) }
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(rows.indices, id: \.self) { row in
+                HStack(spacing: 6) {
+                    ForEach(rows[row], id: \.0) { item in
+                        Text(item.0).font(.system(size: 12, weight: .bold)).padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(item.1 ? Palette.ember : Palette.charcoal, in: Capsule())
+                    }
+                }
+            }
+        }
+    }
 }
