@@ -89,6 +89,7 @@ struct NativeTodayView: View {
     @State private var closing = false
     @State private var review = false
     @State private var wonMoment = false
+    @State private var completions = 0
 
     private var today: String { BodyDate.today }
     private var blocks: [[String: Any]] { log.blocks(today) }
@@ -123,6 +124,8 @@ struct NativeTodayView: View {
                          change: { change in log.updateBlocks(today) { change(&$0) } })
         }
         .overlay { if wonMoment { wonOverlay } }
+        .sensoryFeedback(.success, trigger: completions)
+        .sensoryFeedback(trigger: wonMoment) { _, now in now ? .impact(weight: .heavy, intensity: 1) : nil }
     }
 
     // MARK: Header
@@ -505,6 +508,7 @@ struct NativeTodayView: View {
             let done = entries[i]["done"] as? Bool == true
             entries[i]["done"] = !done
             entries[i]["doneAt"] = done ? nil : NativeTraining.now
+            if !done { completions += 1 }
         }
         if !before && log.dayStatus(today).won {
             withAnimation(.spring(duration: 0.4)) { wonMoment = true }

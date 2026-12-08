@@ -313,6 +313,7 @@ struct NativeWorkoutView: View {
             }.labelStyle(.iconOnly).buttonStyle(.plain)
         }
         .padding(16).foregroundStyle(.white).tint(.white).environment(\.colorScheme, .dark)
+        .sensoryFeedback(.impact(weight: .medium), trigger: workout.ex.reduce(0) { $0 + $1.sets.filter(\.done).count })
         .overlay {
             if let end = workout.restUntil {
                 TimelineView(.periodic(from: .now, by: 1)) { context in

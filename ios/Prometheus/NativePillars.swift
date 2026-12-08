@@ -323,11 +323,14 @@ struct NativeSoulView: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(log.soulScore(BodyDate.week(date)).formatted(.percent.precision(.fractionLength(0))))
-                            .font(.prometheusTitle).foregroundStyle(.white)
-                        Text("Soul").font(.prometheusLabel).foregroundStyle(Palette.stone)
-                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text("\(Int((log.soulScore(BodyDate.week(date)) * 100).rounded()))").font(.prometheusStat(56))
+                            .contentTransition(.numericText())
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("%").font(.prometheusStat(20))
+                            Text("SOUL").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.stone)
+                        }
+                    }.foregroundStyle(.white).accessibilityElement(children: .combine)
                     Spacer()
                     Button("Triangle", systemImage: "triangle") { triangle = true }
                         .buttonStyle(PrometheusPill(fill: Palette.charcoal))

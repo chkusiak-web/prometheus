@@ -77,9 +77,13 @@ struct PPrimaryButton: View {
     var ink: Color = .white
     var enabled = true
     let action: () -> Void
+    @State private var taps = 0
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            taps += 1
+            action()
+        } label: {
             Text(title).font(.prometheusBody.weight(.bold))
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .foregroundStyle(ink)
@@ -88,6 +92,7 @@ struct PPrimaryButton: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain).disabled(!enabled)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: taps)
     }
 }
 
