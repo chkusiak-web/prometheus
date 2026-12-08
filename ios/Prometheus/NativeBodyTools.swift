@@ -122,7 +122,7 @@ struct BodyToolView: View {
             Section("Target") {
                 TextField("Goal weight (lb)", text: $goal).keyboardType(.decimalPad)
                 TextField("Weekly pace (lb)", text: $pace).keyboardType(.decimalPad)
-                Stepper("Weekly lifting goal · \(workouts)", value: $workouts, in: 1...7)
+                PStepper(label: "Weekly lifting goal", value: $workouts, range: 1...7, unit: "days")
                 TextField("Maintenance calories", text: $maintenance).keyboardType(.numberPad)
                 TextField("Minimum daily calories", text: $calorieFloor).keyboardType(.numberPad)
                 TextField("Weekly habit reward", text: $smallReward)
@@ -156,7 +156,7 @@ struct BodyToolView: View {
             datePicker
             DatePicker("Bedtime", selection: $bedtime, displayedComponents: .hourAndMinute)
             DatePicker("Wake time", selection: $wake, displayedComponents: .hourAndMinute)
-            Stepper("Quality · \(quality)/5", value: $quality, in: 1...5)
+            PChips(label: "Quality", value: $quality, low: "Rough", high: "Great")
             Button("Save sleep") {
                 if log.updateDay(key, { $0["sleep"] = ["bed": BodyDate.minutes(bedtime), "wake": BodyDate.minutes(wake), "quality": quality] }) { dismiss() }
             }

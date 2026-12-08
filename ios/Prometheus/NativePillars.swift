@@ -186,8 +186,8 @@ private struct EmotionCheckIn: View {
                     }
                     Text("Most-used words come first").font(.prometheusCaption).foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity)
-                    Stepper("Stress · \(stress)/5", value: $stress, in: 1...5)
-                    Stepper("Drive · \(drive)/5", value: $drive, in: 1...5)
+                    PChips(label: "Stress", value: $stress, low: "Calm", high: "Maxed")
+                    PChips(label: "Drive", value: $drive, low: "Flat", high: "Fired up")
                     Button {
                         guard let word else { return }
                         if log.update({ root in

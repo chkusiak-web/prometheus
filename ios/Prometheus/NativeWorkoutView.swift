@@ -204,7 +204,7 @@ struct NativeWorkoutView: View {
                 }.accessibilityLabel("Workout options")
                 Spacer()
                 VStack(spacing: 3) {
-                    Text(workout.name).font(.prometheusTitle).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(workout.name.uppercased()).font(.prometheusLabel).tracking(0.9).lineLimit(1)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let seconds = max(0, Int(context.date.timeIntervalSince1970 - workout.startedAt / 1000))
                         Text(clockLabel(seconds)).font(.prometheusCaption.monospacedDigit()).foregroundStyle(Palette.stone)
@@ -248,25 +248,32 @@ struct NativeWorkoutView: View {
                     }
                     ForEach(exercise.sets.indices, id: \.self) { position in
                         let set = exercise.sets[position]
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("SET \(position + 1)").font(.prometheusLabel)
-                                Spacer()
+                        let active = position == pending
+                        HStack(spacing: 8) {
+                            Text("\(position + 1)").font(.prometheusStat(22)).monospacedDigit()
+                                .frame(width: 26)
+                                .foregroundStyle(active ? Palette.ink : set.done ? Color(hex: "#13A06F") : Palette.stone)
+                            if active {
+                                if kind.weighted {
+                                    inlineStepper(set.w.formatted(), unit: "lb", label: "Weight") { delta in
+                                        change(index, position) { $0.w = min(2000, max(0, $0.w + Double(delta) * 5)) }
+                                    }
+                                }
+                                inlineStepper("\(set.r)", unit: kind.unit, label: kind.unit.capitalized) { delta in
+                                    change(index, position) { $0.r = min(999, max(1, $0.r + delta)) }
+                                }
+                            } else {
                                 Text(setLabel(set, kind: kind) + (exercise.perSide == true ? " per side" : ""))
-                                    .monospacedDigit()
+                                    .font(.prometheusBody).monospacedDigit()
+                                Spacer()
                                 if set.done { Image(systemName: "checkmark").foregroundStyle(Color(hex: "#13A06F")) }
                             }
-                            if position == pending {
-                                if kind.weighted {
-                                    Stepper("Weight · \(set.w.formatted()) lb", value: Binding(get: { set.w }, set: { value in
-                                        change(index, position) { $0.w = value }
-                                    }), in: 0...2000, step: 5)
-                                }
-                                Stepper("\(set.r) \(kind.unit)", value: Binding(get: { set.r }, set: { value in
-                                    change(index, position) { $0.r = value }
-                                }), in: 1...999)
-                            }
-                        }.prometheusCard(fill: Palette.charcoal)
+                        }
+                        .padding(.horizontal, 10).frame(minHeight: 56)
+                        .foregroundStyle(active ? Palette.ink : .white)
+                        .background(active ? Color.white : Palette.charcoal, in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityElement(children: active ? .contain : .combine)
+                        .accessibilityLabel("Set \(position + 1)")
                     }
                     HStack {
                         Button("Swap") { swapSearch = ""; swapIndex = index }.disabled(pending == nil)
@@ -331,6 +338,28 @@ struct NativeWorkoutView: View {
                 }
             }
         }
+    }
+
+    /// Compact white-pill stepper: − value unit +.
+    private func inlineStepper(_ value: String, unit: String, label: String, step: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 2) {
+            Button { step(-1) } label: {
+                Image(systemName: "minus").font(.system(size: 14, weight: .bold)).frame(width: 36, height: 44)
+            }.accessibilityLabel("Decrease \(label.lowercased())")
+            VStack(spacing: -2) {
+                Text(value).font(.prometheusStat(24)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+                Text(unit.uppercased()).font(.system(size: 9, weight: .bold)).tracking(0.6).foregroundStyle(Palette.muted)
+            }.frame(minWidth: 44).accessibilityHidden(true)
+            Button { step(1) } label: {
+                Image(systemName: "plus").font(.system(size: 14, weight: .bold)).frame(width: 36, height: 44)
+            }.accessibilityLabel("Increase \(label.lowercased())")
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .background(Palette.bone, in: Capsule())
+        .accessibilityElement(children: .contain)
+        .accessibilityValue("\(value) \(unit)")
     }
 
     private func setLabel(_ set: NativeSet, kind: ExerciseKind) -> String {

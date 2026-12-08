@@ -225,10 +225,19 @@ enum NativeTraining {
     static func exercise(_ lift: LiftPrescription, prior: [NativeRun]) -> NativeExercise {
         let weight = prior.reversed().lazy.flatMap(\.ex).first {
             $0.name == lift.name && $0.sets.contains { $0.done && $0.r > 0 }
-        }?.sets.last { $0.done && $0.r > 0 }?.w ?? 0
+        }?.sets.last { $0.done && $0.r > 0 }?.w ?? startingWeight(lift.name)
         return NativeExercise(name: lift.name, sets: Array(repeating: NativeSet(w: weight, r: lift.minimum), count: lift.count),
                               restSeconds: lift.count >= 3 ? 90 : 60, perSide: lift.perSide,
                               targetRange: [lift.minimum, lift.maximum])
+    }
+
+    /// First-session guess so a new lift never opens at 0 lb.
+    static func startingWeight(_ name: String) -> Double {
+        guard library[name]?.weighted ?? true else { return 0 }
+        let lower = name.lowercased()
+        if lower.contains("barbell") || lower.contains("bench press") || lower.contains("back squat") || lower.contains("deadlift") && !lower.contains("dumbbell") { return 45 }
+        if lower.contains("cable") || lower.contains("machine") || lower.contains("pulldown") || lower.contains("row") { return 40 }
+        return 20
     }
 
     static func encode(_ run: NativeRun) throws -> Any {
