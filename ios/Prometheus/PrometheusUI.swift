@@ -234,9 +234,10 @@ struct PStat: View {
     var deltaColor: Color = Color(hex: "#13A06F")
     var size: CGFloat = 34
     var ink: Color = Palette.ink
+    var alignment: HorizontalAlignment = .leading
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: alignment, spacing: 2) {
             Text(label.uppercased()).font(.prometheusLabel).tracking(0.9).foregroundStyle(ink.opacity(0.55))
             Text(value).font(.prometheusStat(size)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(ink)
