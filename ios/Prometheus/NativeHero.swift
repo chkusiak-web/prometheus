@@ -140,19 +140,19 @@ struct NativeHeroView: View {
         let delta = Int(((overall - before) * 100).rounded())
         return VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                scoreTile("Mind", fraction: scores.mind, color: Color(red: 0.18, green: 0.36, blue: 0.92), panel: .mind)
+                scoreTile("Mind", fraction: scores.mind, color: Palette.pillar("mind"), panel: .mind)
                 scoreTile("Body", fraction: scores.body, color: Palette.ember, panel: .body)
-                scoreTile("Soul", fraction: scores.soul, color: Color(red: 1, green: 0.69, blue: 0), panel: .soul)
-                scoreTile("Hero", fraction: scores.hero, color: Color(red: 0.08, green: 0.63, blue: 0.44), panel: .quest)
+                scoreTile("Soul", fraction: scores.soul, color: Palette.pillar("soul"), panel: .soul)
+                scoreTile("Hero", fraction: scores.hero, color: Color(hex: "#13A06F"), panel: .quest)
             }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top, spacing: 10) {
-                    Text(overall.formatted(.percent.precision(.fractionLength(0))))
-                        .font(.system(.largeTitle, design: .default, weight: .black).width(.condensed))
+                    Text("\(Int((overall * 100).rounded()))")
+                        .font(.prometheusStat(52)).monospacedDigit()
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Overall").font(.prometheusLabel).foregroundStyle(Palette.stone)
-                        Text("\(delta >= 0 ? "+" : "")\(delta)% vs last week")
-                            .font(.prometheusCaption.bold()).foregroundStyle(delta < 0 ? Palette.ember : Color(red: 0.35, green: 0.82, blue: 0.62))
+                        Text("OVERALL").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.stone)
+                        Text("\(delta >= 0 ? "+" : "")\(delta)% VS LAST WEEK")
+                            .font(.prometheusLabel).tracking(0.6).foregroundStyle(delta < 0 ? Palette.ember : Color(red: 0.35, green: 0.82, blue: 0.62))
                     }.padding(.top, 5)
                     Spacer()
                 }
@@ -162,22 +162,32 @@ struct NativeHeroView: View {
     }
 
     private func scoreTile(_ name: String, fraction: Double, color: Color, panel: Panel) -> some View {
-        Button { self.panel = panel } label: {
-            ZStack(alignment: .leading) {
+        let value = min(1, max(0, fraction))
+        let badge = panel == .quest ? "\(Int((fraction * 7).rounded()))/7" : value.formatted(.percent.precision(.fractionLength(0)))
+        return Button { self.panel = panel } label: {
+            ZStack(alignment: .bottomLeading) {
+                Palette.ink
                 GeometryReader { geometry in
-                    color.frame(width: geometry.size.width * min(1, max(0, fraction)))
+                    color.frame(height: geometry.size.height * value)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
                 }
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(panel == .quest ? "\(Int((fraction * 7).rounded()))/7" : fraction.formatted(.percent.precision(.fractionLength(0))))
-                        .font(.prometheusLabel)
-                    Text(name.uppercased()).font(.system(.title, design: .default, weight: .black).width(.condensed))
-                }
-                .padding(12).foregroundStyle(name == "Soul" && fraction >= 0.65 ? Palette.ink : .white)
+                Text(name.uppercased()).font(.prometheusHeading)
+                    .foregroundStyle(.white).padding(12)
+                    .shadow(color: .black.opacity(value < 0.35 ? 0 : 0.12), radius: 1, y: 1)
+            }
+            .overlay(alignment: .topTrailing) {
+                Text(badge).font(.prometheusLabel).monospacedDigit()
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(.white, in: Capsule())
+                    .padding(9)
             }
             .frame(height: 94)
-            .background(Palette.ink)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-        }.buttonStyle(.plain)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .animation(.easeOut(duration: 0.5), value: value)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(name), \(badge)")
     }
 
     private func flame(_ overall: Double) -> some View {
