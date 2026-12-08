@@ -123,9 +123,7 @@ struct NativeHeroView: View {
             let count = blocks.filter { $0["area"] as? String == area.n }.count
             return sum + min(1, Double(count) / Double(area.goal))
         } / Double(max(1, areas.count))
-        let soul = Double(dates.filter { date in log.blocks(date).contains {
-            $0["pillar"] as? String == "soul" && $0["done"] as? Bool == true
-        } }.count) / 7
+        let soul = log.soulScore(dates)
         let lifts = min(1, Double(log.liftDays(in: dates)) / Double(log.liftingTarget))
         let weights = log.root["weights"] as? [String: Double] ?? [:]
         let logged = dates.filter { weights[$0] != nil }.count + dates.filter { !(log.food[$0] ?? []).isEmpty }.count

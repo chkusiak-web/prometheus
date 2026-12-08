@@ -330,12 +330,7 @@ struct NativeSoulView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        let doneDays = (0..<7).filter { offset in
-                            log.blocks(BodyDate.add(date, days: -offset)).contains {
-                                $0["pillar"] as? String == "soul" && $0["done"] as? Bool == true
-                            }
-                        }.count
-                        Text((Double(doneDays) / 7).formatted(.percent.precision(.fractionLength(0))))
+                        Text(log.soulScore(BodyDate.week(date)).formatted(.percent.precision(.fractionLength(0))))
                             .font(.prometheusTitle).foregroundStyle(.white)
                         Text("Soul").font(.prometheusLabel).foregroundStyle(Palette.stone)
                     }

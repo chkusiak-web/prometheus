@@ -230,10 +230,13 @@ struct NativeTodayView: View {
     @ViewBuilder
     private func upNext(_ mins: Int) -> some View {
         let open = blocks.filter { $0["done"] as? Bool != true }
-        let next = open.first { block in
+        let upcoming = open.first { block in
             guard let start = block["start"] as? Int else { return false }
             return start + (block["len"] as? Int ?? 30) > mins
-        } ?? open.first
+        }
+        // Never show a block that has already ended as "up next": prefer the next
+        // live block, then an unscheduled one, then the latest missed block, labelled so.
+        let next = upcoming ?? open.first { !($0["start"] is Int) } ?? open.last
         if let next, let block = AgendaBlock(next) {
             let pillar = next["pillar"] as? String
             let fill = pillar == "todo" ? Palette.muted : Palette.pillar(pillar)
@@ -271,7 +274,9 @@ struct NativeTodayView: View {
     }
 
     private func upNextLabel(_ block: [String: Any]) -> String {
-        var parts = ["UP NEXT"]
+        let start = block["start"] as? Int
+        let missed = start.map { $0 + (block["len"] as? Int ?? 30) <= NativeLog.appMinutes } ?? false
+        var parts = [missed ? "MISSED" : "UP NEXT"]
         if let start = block["start"] as? Int { parts.append(TodayFormat.time(start).uppercased()) }
         parts.append(TodayFormat.length(block["len"] as? Int ?? 30).uppercased())
         return parts.joined(separator: " · ")
