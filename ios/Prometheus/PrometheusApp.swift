@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import CoreText
 
 @main
@@ -49,6 +50,17 @@ private struct PrometheusRootView: View {
     @State private var log = NativeLog()
     @State private var selection: PrometheusTab = .today
     @State private var bodyTool: BodyTool?
+    /// The app day rolls at 4 AM. Rebuild the screens when it does, even if the app stays open.
+    @State private var appDay = BodyDate.today
+    @Environment(\.scenePhase) private var scenePhase
+    private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+
+    private func checkRollover() {
+        let day = BodyDate.today
+        guard day != appDay else { return }
+        log.reload()
+        appDay = day
+    }
 
     var body: some View {
         NavigationStack {
@@ -83,7 +95,10 @@ private struct PrometheusRootView: View {
             .background((selection == .soul ? Palette.ink : Palette.bone).ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
             .toolbar(.hidden, for: .navigationBar)
+            .id(appDay)
             .onChange(of: selection) { _, _ in log.reload() }
+            .onChange(of: scenePhase) { _, phase in if phase == .active { checkRollover() } }
+            .onReceive(clock) { _ in checkRollover() }
             .sheet(item: $bodyTool) { BodyToolView(log: log, tool: $0) }
             .alert("Could not save or load data", isPresented: Binding(get: { log.error != nil }, set: { if !$0 { log.error = nil } })) {
                 Button("OK") { log.error = nil }
