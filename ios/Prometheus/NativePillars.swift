@@ -23,48 +23,32 @@ private struct ActivitySheet: View {
 
     var body: some View {
         let category = HabitCatalog.current?.cats.first { $0.areas.contains { $0.n == name } }
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text((category?.n ?? "Soul quest").uppercased())
-                        .font(.prometheusLabel).foregroundStyle(Palette.muted)
-                    Text(name.uppercased()).font(.prometheusTitle).accessibilityAddTraits(.isHeader)
-                }
-                Spacer()
-                Button("Close", systemImage: "xmark") { dismiss() }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 44, height: 44)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                        PRow(title: item.0, meta: "\(item.1) min") {
-                            if pillar != "mind" {
-                                PRoundAction(label: "Complete \(item.0)", systemImage: "checkmark",
-                                             fill: Palette.stone, ink: Palette.ink) { complete(item) }
-                            }
-                            PRoundAction(label: "Plan \(item.0)", systemImage: "plus") {
-                                planningItem = PlannedActivity(name: item.0, minutes: item.1)
-                            }
+        return PSheet(kicker: category?.n ?? "Soul quest", title: name, detents: [.fraction(0.7), .large]) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    PRow(title: item.0, meta: TodayFormat.length(item.1), divided: true) {
+                        if pillar != "mind" {
+                            PRoundAction(label: "Complete \(item.0)", systemImage: "checkmark",
+                                         fill: Palette.stone, ink: Palette.ink) { complete(item) }
+                        }
+                        PRoundAction(label: "Plan \(item.0)", systemImage: "plus") {
+                            planningItem = PlannedActivity(name: item.0, minutes: item.1)
                         }
                     }
-                    HStack {
-                        TextField("Add your own", text: $custom)
-                            .onSubmit(saveCustom)
-                        PRoundAction(label: "Add", systemImage: "plus", fill: .clear, ink: Palette.ink, action: saveCustom)
-                            .overlay(Circle().strokeBorder(Palette.ink, style: StrokeStyle(lineWidth: 1, dash: [3, 3])).frame(width: 32, height: 32))
-                            .disabled(custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    .font(.prometheusSmall).padding(.leading, 14).padding(.trailing, 6).frame(minHeight: 56)
-                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.stone, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
-                    .padding(.bottom, 24)
                 }
-            }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+                HStack {
+                    TextField("Add your own", text: $custom)
+                        .onSubmit(saveCustom)
+                    PRoundAction(label: "Add", systemImage: "plus", fill: .clear, ink: Palette.ink, action: saveCustom)
+                        .overlay(Circle().strokeBorder(Palette.ink, style: StrokeStyle(lineWidth: 1, dash: [3, 3])).frame(width: 32, height: 32))
+                        .disabled(custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .font(.prometheusSmall).frame(minHeight: 64)
+                .overlay(alignment: .top) { Rectangle().fill(Palette.stone).frame(height: 1) }
+                .overlay(alignment: .bottom) { Rectangle().fill(Palette.stone).frame(height: 1) }
+                .padding(.bottom, 24)
+            }
         }
-        .padding(.horizontal, 16).padding(.top, 23)
-        .foregroundStyle(Palette.ink).tint(Palette.ink)
-        .presentationBackground(Palette.paper)
-        .presentationDetents([.fraction(0.7), .large])
-        .presentationDragIndicator(.visible)
         .sheet(item: $planningItem) { item in
             AgendaEdit(log: log, source: BodyDate.today,
                        activity: (item.name, pillar, item.minutes, tag, name))

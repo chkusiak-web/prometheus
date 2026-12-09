@@ -102,19 +102,22 @@ struct PRow<Trailing: View>: View {
     let title: String
     var meta: String? = nil
     var fill: Color = Palette.bone
+    /// Plain list style: no card, a hairline under the row (prototype sheet lists).
+    var divided = false
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.prometheusSmall.bold()).lineLimit(2)
+                Text(title).font(.prometheusSmall.weight(.semibold)).lineLimit(2)
                 if let meta { Text(meta).font(.prometheusCaption).foregroundStyle(Palette.muted) }
             }
             Spacer(minLength: 4)
             trailing
         }
-        .padding(.leading, 14).padding(.trailing, 6).frame(minHeight: 56)
-        .background(fill, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.leading, divided ? 0 : 14).padding(.trailing, divided ? 0 : 6).frame(minHeight: divided ? 64 : 56)
+        .background(divided ? .clear : fill, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(alignment: .top) { if divided { Rectangle().fill(Palette.stone).frame(height: 1) } }
     }
 }
 
