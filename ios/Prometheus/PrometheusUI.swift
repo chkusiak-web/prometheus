@@ -85,7 +85,7 @@ struct PPrimaryButton: View {
             taps += 1
             action()
         } label: {
-            Text(title).font(.prometheusBody.weight(.bold))
+            Text(title).font(.prometheusBodyBold)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .foregroundStyle(ink)
                 .background(fill, in: Capsule())
@@ -109,7 +109,7 @@ struct PRow<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.prometheusSmall.weight(.semibold)).lineLimit(2)
+                Text(title).font(.prometheusSmallSemibold).lineLimit(2)
                 if let meta { Text(meta).font(.prometheusCaption).foregroundStyle(Palette.muted) }
             }
             Spacer(minLength: 4)
@@ -251,7 +251,7 @@ struct PStat: View {
             Text(value).font(.prometheusStat(size)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(ink)
             if let delta {
-                Text(delta).font(.prometheusCaption.bold()).foregroundStyle(deltaColor)
+                Text(delta).font(.prometheusCaptionBold).foregroundStyle(deltaColor)
             }
         }
         .accessibilityElement(children: .combine)
@@ -259,9 +259,9 @@ struct PStat: View {
 }
 
 extension Font {
-    /// Big display numerals: Archivo Regular, tight, the closest bundled cut to the prototype's 300 weight.
+    /// Big display numerals: light and condensed, like the prototype's .n (300, 75%).
     static func prometheusStat(_ size: CGFloat) -> Font {
-        .custom("Archivo-Regular", size: size, relativeTo: .largeTitle)
+        Archivo.font(size, weight: 300, width: 75, relativeTo: .largeTitle)
     }
 }
 
@@ -309,7 +309,7 @@ struct PValueRow: View {
         HStack {
             Text(label).font(.prometheusSmall)
             Spacer()
-            Text(value).font(.prometheusSmall.bold()).monospacedDigit()
+            Text(value).font(.prometheusSmallBold).monospacedDigit()
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)

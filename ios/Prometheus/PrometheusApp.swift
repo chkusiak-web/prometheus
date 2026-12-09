@@ -4,10 +4,8 @@ import CoreText
 @main
 struct PrometheusApp: App {
     init() {
-        for face in ["Archivo-Regular", "Archivo-PrometheusDisplay", "Archivo-PrometheusLabel"] {
-            if let url = Bundle.main.url(forResource: face, withExtension: "ttf", subdirectory: "Fonts") {
-                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-            }
+        if let url = Bundle.main.url(forResource: "Archivo-Variable", withExtension: "ttf", subdirectory: "Fonts") {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
     }
 
@@ -119,7 +117,7 @@ private struct PrometheusRootView: View {
             HStack(spacing: 0) {
                 ForEach([false, true], id: \.self) { side in
                     Button(side ? "Back" : "Front") { back = side }
-                        .font(.prometheusCaption.weight(.bold))
+                        .font(.prometheusCaptionBold)
                         .foregroundStyle(back == side ? .white : Palette.muted)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(back == side ? Palette.ink : .clear, in: Capsule())
@@ -256,7 +254,7 @@ private struct PrometheusRootView: View {
                 .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 .background(Palette.ink)
             Spacer(minLength: 8)
-            Text(value).font(.custom("Archivo-PrometheusDisplay", size: 40, relativeTo: .largeTitle))
+            Text(value).font(Archivo.display(40))
                 .lineLimit(1).minimumScaleFactor(0.5).monospacedDigit()
                 .contentTransition(.numericText()).padding(.horizontal, 14)
             Text(unit).font(.prometheusSmall).padding(.horizontal, 14).padding(.bottom, 12)
@@ -359,15 +357,44 @@ private struct TabGlyph: InsettableShape {
     }
 }
 
-extension Font {
-    static let prometheusTitle = Font.custom("Archivo-PrometheusDisplay", size: 44, relativeTo: .largeTitle)
-    static let prometheusHeading = Font.custom("Archivo-PrometheusDisplay", size: 30, relativeTo: .title)
-    static let prometheusLabel = Font.custom("Archivo-PrometheusLabel", size: 11, relativeTo: .caption)
-    static let prometheusBody = Font.custom("Archivo-Regular", size: 15, relativeTo: .body)
-    static let prometheusHeadline = prometheusBody.weight(.semibold)
-    static let prometheusSmall = Font.custom("Archivo-Regular", size: 13, relativeTo: .subheadline)
-    static let prometheusCaption = Font.custom("Archivo-Regular", size: 12, relativeTo: .caption)
+/// Archivo variable font (wght 100–900, wdth 62–125), set by axis like the prototype's CSS.
+enum Archivo {
+    private static let postScriptName = "Archivo-SemiBold" // the variable font's default instance
+    private static let weightAxis = 0x7767_6874 as NSNumber // 'wght'
+    private static let widthAxis = 0x7764_7468 as NSNumber  // 'wdth'
 
+    static func uiFont(_ size: CGFloat, weight: CGFloat = 400, width: CGFloat = 100) -> UIFont {
+        let descriptor = UIFontDescriptor(fontAttributes: [
+            .name: postScriptName,
+            UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [weightAxis: weight, widthAxis: width]
+        ])
+        return UIFont(descriptor: descriptor, size: size)
+    }
+
+    /// Scales with Dynamic Type through UIFontMetrics.
+    static func font(_ size: CGFloat, weight: CGFloat = 400, width: CGFloat = 100, relativeTo style: UIFont.TextStyle = .body) -> Font {
+        Font(UIFontMetrics(forTextStyle: style).scaledFont(for: uiFont(size, weight: weight, width: width)))
+    }
+
+    /// Display: heavy and condensed (prototype: 800, 62%).
+    static func display(_ size: CGFloat, relativeTo style: UIFont.TextStyle = .largeTitle) -> Font {
+        font(size, weight: 800, width: 62, relativeTo: style)
+    }
+}
+
+extension Font {
+    static var prometheusTitle: Font { Archivo.display(44) }
+    static var prometheusHeading: Font { Archivo.display(30, relativeTo: .title1) }
+    static var prometheusLabel: Font { Archivo.font(11, weight: 600, width: 87, relativeTo: .caption1) }
+    static var prometheusBody: Font { Archivo.font(15) }
+    static var prometheusHeadline: Font { prometheusBodySemibold }
+    static var prometheusBodySemibold: Font { Archivo.font(15, weight: 600) }
+    static var prometheusBodyBold: Font { Archivo.font(15, weight: 700) }
+    static var prometheusSmall: Font { Archivo.font(13, relativeTo: .subheadline) }
+    static var prometheusSmallSemibold: Font { Archivo.font(13, weight: 600, relativeTo: .subheadline) }
+    static var prometheusSmallBold: Font { Archivo.font(13, weight: 700, relativeTo: .subheadline) }
+    static var prometheusCaption: Font { Archivo.font(12, relativeTo: .caption1) }
+    static var prometheusCaptionBold: Font { Archivo.font(12, weight: 700, relativeTo: .caption1) }
 }
 
 extension View {
@@ -384,7 +411,7 @@ struct PrometheusPill: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.prometheusBody.weight(.bold))
+            .font(.prometheusBodyBold)
             .foregroundStyle(ink)
             .padding(.horizontal, 14)
             .frame(minHeight: 44)
@@ -417,7 +444,7 @@ struct PrometheusTile: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.prometheusBody.weight(.semibold))
+            .font(.prometheusBodySemibold)
             .foregroundStyle(selected ? ink : Palette.ink)
             .padding(.horizontal, 8)
             .frame(minHeight: 44)

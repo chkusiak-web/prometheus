@@ -132,7 +132,7 @@ private struct EmotionCheckIn: View {
                 HStack {
                     if let corner {
                         Button(corner.n, systemImage: "chevron.left") { self.corner = nil; word = nil }
-                            .font(.prometheusSmall.bold()).buttonStyle(.plain)
+                            .font(.prometheusSmallBold).buttonStyle(.plain)
                     } else {
                         Text("CHECK-IN · " + TodayFormat.time(BodyDate.minutes(Date())))
                             .font(.prometheusLabel).foregroundStyle(Palette.muted)
@@ -153,7 +153,7 @@ private struct EmotionCheckIn: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                         ForEach(ordered, id: \.self) { choice in
                             Button { word = choice } label: {
-                                Text(choice).font(.prometheusBody.weight(.semibold))
+                                Text(choice).font(.prometheusBodySemibold)
                                     .lineLimit(1).minimumScaleFactor(0.60)
                                     .padding(.horizontal, 3).frame(maxWidth: .infinity, minHeight: 44)
                                     .foregroundStyle(word == choice || corner.n == "Spent" ? .white : Palette.ink)
@@ -179,7 +179,7 @@ private struct EmotionCheckIn: View {
                     }.buttonStyle(PrometheusPill()).disabled(word == nil).opacity(word == nil ? 0.5 : 1)
                 } else {
                     Text("HOW ARE YOU FEELING?")
-                        .font(.custom("Archivo-PrometheusDisplay", size: 44, relativeTo: .largeTitle))
+                        .font(Archivo.display(44))
                         .accessibilityAddTraits(.isHeader)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
                         ForEach(HabitCatalog.current?.corners ?? [], id: \.n) { item in
@@ -426,7 +426,7 @@ struct CloseDayView: View {
     private var evening: some View {
         Group {
             Text("DID YOU LIVE FULLY TODAY?")
-                .font(.custom("Archivo-PrometheusDisplay", size: 60, relativeTo: .largeTitle))
+                .font(Archivo.display(60))
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 0) {
                 ForEach(1...5, id: \.self) { value in
@@ -715,7 +715,7 @@ struct CloseDayView: View {
                 Text("SLEEP")
                 Text("WELL.")
             }
-            .font(.custom("Archivo-PrometheusDisplay", size: 72, relativeTo: .largeTitle))
+            .font(Archivo.display(72))
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
             PPrimaryButton(title: "Go to home", fill: .white, ink: Palette.ink) { dismiss() }
             Spacer()

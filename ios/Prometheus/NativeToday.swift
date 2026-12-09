@@ -67,7 +67,7 @@ enum TodayFormat {
 
 extension Font {
     static func prometheusCondensed(_ size: CGFloat) -> Font {
-        .custom("Archivo-PrometheusDisplay", size: size)
+        Archivo.display(size)
     }
 }
 
@@ -598,7 +598,7 @@ private struct FitTitle: UIViewRepresentable {
     }
 
     private func attributed(_ size: CGFloat) -> NSAttributedString {
-        let font = UIFont(name: "Archivo-PrometheusDisplay", size: size) ?? .systemFont(ofSize: size, weight: .heavy)
+        let font = Archivo.uiFont(size, weight: 800, width: 62)
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = size * 0.9
         paragraph.maximumLineHeight = size * 0.9

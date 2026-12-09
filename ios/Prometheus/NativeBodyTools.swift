@@ -209,7 +209,7 @@ struct BodyToolView: View {
             datePicker.font(.prometheusBody)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 TextField("0", text: $number).keyboardType(.numberPad)
-                    .font(.custom("Archivo-PrometheusDisplay", size: 64, relativeTo: .largeTitle))
+                    .font(Archivo.display(64))
                     .accessibilityLabel("Steps")
                 Text("STEPS").font(.prometheusLabel).foregroundStyle(Palette.muted)
             }.prometheusCard(fill: Palette.bone)
