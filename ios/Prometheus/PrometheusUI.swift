@@ -10,6 +10,7 @@ struct PSheet<Content: View, Footer: View>: View {
     let kicker: String
     let title: String
     var detents: Set<PresentationDetent> = [.large]
+    var background: Color = Palette.paper
     @ViewBuilder var content: Content
     @ViewBuilder var footer: Footer
 
@@ -38,7 +39,7 @@ struct PSheet<Content: View, Footer: View>: View {
             footer.padding(.horizontal, 16).padding(.bottom, 8)
         }
         .foregroundStyle(Palette.ink).tint(Palette.ink)
-        .presentationBackground(Palette.paper)
+        .presentationBackground(background)
         .presentationDetents(detents)
         .presentationDragIndicator(.visible)
     }
@@ -309,5 +310,54 @@ struct PValueRow: View {
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Wrapping row layout for pill chips.
+struct PFlow: Layout {
+    var spacing: CGFloat = 8
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(proposal.width ?? .infinity, subviews)
+        return CGSize(width: proposal.width ?? rows.width, height: rows.height)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = arrange(bounds.width, subviews)
+        for (index, point) in rows.points.enumerated() {
+            subviews[index].place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+        }
+    }
+    private func arrange(_ width: CGFloat, _ subviews: Subviews) -> (points: [CGPoint], width: CGFloat, height: CGFloat) {
+        var points: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width { x = 0; y += line + spacing; line = 0 }
+            points.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            widest = max(widest, x - spacing)
+            line = max(line, size.height)
+        }
+        return (points, widest, y + line)
+    }
+}
+
+/// Pill chip: bone when off, filled with `color` when on.
+struct PPill: View {
+    let title: String
+    let on: Bool
+    var color: Color = Palette.ink
+    var onInk: Color = .white
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 13, weight: .bold))
+                .padding(.horizontal, 12).frame(minHeight: 32)
+                .foregroundStyle(on ? onInk : Palette.ink)
+                .background(on ? color : Palette.bone, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .sensoryFeedback(.selection, trigger: on)
     }
 }

@@ -82,6 +82,7 @@ private enum TodayPalette {
 struct NativeTodayView: View {
     let log: NativeLog
     @State private var adding = false
+    @State private var planningWeek = false
     @State private var editing: AgendaBlock?
     @State private var acting: AgendaBlock?
     @State private var pendingEdit: AgendaBlock?
@@ -113,6 +114,7 @@ struct NativeTodayView: View {
         .frame(maxWidth: 520, maxHeight: .infinity, alignment: .top)
         .frame(maxWidth: .infinity)
         .sheet(isPresented: $adding) { AgendaEdit(log: log, source: today) }
+        .sheet(isPresented: $planningWeek) { WeekFocusView(log: log) }
         .sheet(item: $editing) { AgendaEdit(log: log, block: $0, source: today) }
         .onChange(of: acting == nil) { _, closed in
             if closed, let next = pendingEdit { pendingEdit = nil; editing = next }
@@ -138,7 +140,7 @@ struct NativeTodayView: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button { adding = true } label: {
+                Button { planningWeek = true } label: {
                     Text("+ Week").font(.system(size: 13, weight: .bold))
                         .padding(.horizontal, 13).padding(.vertical, 7)
                         .background(.white, in: Capsule()).foregroundStyle(Palette.ink)
@@ -679,5 +681,62 @@ struct BlockActions: View {
         guard let i = blocks.firstIndex(where: { $0["id"] as? String == id }) else { return }
         let start = blocks[i]["start"] as? Int ?? 0
         blocks[i]["len"] = min(1680 - start, min(360, (blocks[i]["len"] as? Int ?? 30) + minutes))
+    }
+}
+
+// MARK: This Week (weekly focus)
+
+struct WeekFocusView: View {
+    @Environment(\.dismiss) private var dismiss
+    let log: NativeLog
+    @State private var picked: [String: [String]] = [:]
+
+    static let areas: [(pillar: String, items: [String])] = [
+        ("mind", ["Chinese", "Reading", "Writing", "Classwork", "Research", "Skills", "Music", "Film",
+                  "Visual art", "Building", "Cooking", "Meditation", "Journaling", "Social", "Planning"]),
+        ("body", ["Strength", "Run", "Bike", "Swim", "Row / HIIT", "Sport", "Stretch", "Mobility", "Walk", "Sleep"]),
+        ("soul", ["Order", "Purpose", "Blessing others", "Discipline", "Courage", "Decisive action",
+                  "Learning", "Self-awareness", "Mastery", "Connection", "Presence", "Creativity"]),
+    ]
+
+    private var monday: String { BodyDate.week(BodyDate.today)[0] }
+
+    var body: some View {
+        PSheet(kicker: "Week of \(TodayFormat.headDate(monday))", title: "This week", background: Palette.bone) {
+            ForEach(Self.areas, id: \.pillar) { area in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(area.pillar.uppercased()).font(.prometheusLabel).tracking(0.9)
+                        .foregroundStyle(area.pillar == "soul" ? Color(hex: "#B07A00") : Palette.pillar(area.pillar))
+                    PFlow(spacing: 8) {
+                        ForEach(area.items, id: \.self) { item in
+                            let on = picked[area.pillar, default: []].contains(item)
+                            PPill(title: item, on: on, color: Palette.pillar(area.pillar),
+                                  onInk: area.pillar == "soul" ? Palette.ink : .white) {
+                                var list = picked[area.pillar, default: []]
+                                if let index = list.firstIndex(of: item) { list.remove(at: index) } else { list.append(item) }
+                                picked[area.pillar] = list
+                            }
+                        }
+                    }
+                }
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.paper, in: RoundedRectangle(cornerRadius: 16))
+            }
+        } footer: {
+            PPrimaryButton(title: "Save") { save() }
+        }
+        .onAppear {
+            let all = log.root["weekFocus"] as? [String: [String: [String]]] ?? [:]
+            picked = all[monday] ?? [:]
+        }
+    }
+
+    private func save() {
+        let week = monday, value = picked
+        if log.update({ root in
+            var all = root["weekFocus"] as? [String: Any] ?? [:]
+            all[week] = value
+            root["weekFocus"] = all
+        }) { dismiss() }
     }
 }
