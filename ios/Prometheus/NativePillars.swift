@@ -433,34 +433,46 @@ struct CloseDayView: View {
         }
     }
 
+    /// The trait lived least over the last 30 days; the soul prompt asks about it.
+    private var weakestTrait: String {
+        let recent = (0..<30).flatMap { log.blocks(BodyDate.add(BodyDate.today, days: -$0)) }
+        let counts = traitsInOrder.map { name in
+            recent.filter { $0["trait"] as? String == name && $0["done"] as? Bool == true }.count
+              + (0..<30).filter { (log.dayMap[BodyDate.add(BodyDate.today, days: -$0)]?["triangle"] as? [String])?.contains(name) == true }.count
+        }
+        return traitsInOrder[counts.firstIndex(of: counts.min() ?? 0) ?? 4]
+    }
+
     private var evening: some View {
         Group {
             Text("DID YOU LIVE FULLY TODAY?")
                 .font(.custom("Archivo-PrometheusDisplay", size: 60, relativeTo: .largeTitle))
                 .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 6) {
+            HStack(spacing: 0) {
                 ForEach(1...5, id: \.self) { value in
                     Button { rating = value } label: {
-                        Text("\(value)").font(.prometheusHeading)
-                            .foregroundStyle(rating == value ? Palette.ink : .white)
-                            .frame(maxWidth: .infinity, minHeight: 49)
-                            .background(rating == value ? .white : .white.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain).accessibilityAddTraits(rating == value ? .isSelected : [])
+                        Text("\(value)").font(.prometheusStat(30))
+                            .foregroundStyle(rating == value ? Color(hex: "#2F5BEA") : .white)
+                            .frame(width: 58, height: 58)
+                            .background(rating == value ? .white : .white.opacity(0.16), in: Circle())
+                            .frame(maxWidth: .infinity)
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel("\(value) of 5")
+                        .accessibilityAddTraits(rating == value ? .isSelected : [])
                 }
             }
+            .sensoryFeedback(.selection, trigger: rating)
             HStack {
-                Text("NOT AT ALL")
+                Text("Not at all")
                 Spacer()
-                Text("COMPLETELY")
-            }.font(.prometheusLabel)
-            TextField("Soul prompt · optional", text: $reflection, axis: .vertical)
-                .lineLimit(3...7).font(.prometheusBody).padding(12)
-                .background(.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
-            Spacer(minLength: 0)
-            Button {
-                stage = 2
-            } label: { Text("Done").frame(maxWidth: .infinity) }
-                .buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
+                Text("Completely")
+            }.font(.system(size: 13, weight: .semibold)).opacity(0.75)
+            Text("SOUL PROMPT · OPTIONAL").font(.prometheusLabel).tracking(0.9).opacity(0.7).padding(.top, 8)
+            TextField("Where did \(weakestTrait) show up today?", text: $reflection, axis: .vertical)
+                .lineLimit(6...12).font(.prometheusBody).padding(14)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+                .background(.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
+            PPrimaryButton(title: "Done", fill: .white, ink: Palette.ink) { stage = 2 }
         }
     }
 
