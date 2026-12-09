@@ -216,10 +216,6 @@ private struct EmotionRing: View {
         let corners = HabitCatalog.current?.corners ?? []
         let entries = log.root["checkins"] as? [[String: Any]] ?? []
         let today = entries.filter { $0["day"] as? String == BodyDate.today }
-        let dominant = corners.max { first, second in
-            entries.filter { $0["corner"] as? String == first.n }.count <
-                entries.filter { $0["corner"] as? String == second.n }.count
-        }
         return VStack(spacing: 12) {
             ZStack {
                 let green = Color(hex: "#13A06F"), blue = Color(hex: "#2F5BEA"), yellow = Color(hex: "#FFB000")
@@ -235,7 +231,7 @@ private struct EmotionRing: View {
                         Text("CHECK IN").font(.prometheusLabel)
                     }.foregroundStyle(.white).frame(width: 90, height: 90)
                         .background(Palette.ink, in: Circle())
-                        .overlay(Circle().strokeBorder(entries.isEmpty ? Palette.stone : Color(hex: dominant?.color ?? "#D9D4CC"), lineWidth: 3))
+                        .overlay(Circle().strokeBorder(Color(hex: "#FFB000"), lineWidth: 3))
                         .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
                 }.buttonStyle(.plain).accessibilityLabel("Check in")
                 ForEach(Array(corners.enumerated()), id: \.offset) { i, corner in
@@ -251,8 +247,8 @@ private struct EmotionRing: View {
                         .accessibilityLabel(count == 0 ? corner.n : "\(corner.n), \(count) check-ins today")
                         .offset(x: left ? -54 : 54, y: top ? -54 : 54)
                     Text(count == 0 ? corner.n : "\(corner.n) \(count)")
-                        .font(.prometheusCaption.bold()).foregroundStyle(Palette.ink)
-                        .offset(x: left ? -104 : 104, y: top ? -54 : 54)
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.ink)
+                        .offset(x: left ? -100 : 100, y: top ? -54 : 54)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }.frame(height: 184)
@@ -814,7 +810,7 @@ private struct MindWheel: View {
                     ZStack {
                         shape.fill(item.color)
                             .overlay(shape.stroke(item.color, style: StrokeStyle(lineWidth: 12, lineJoin: .round)))
-                            .compositingGroup().opacity(0.20)
+                            .compositingGroup().opacity(0.30)
                         if item.count > 0 {
                             let progress = Wedge(index: index, fraction: sqrt(min(1, Double(item.count) / Double(max(1, item.goal)))))
                             progress.fill(item.color)
