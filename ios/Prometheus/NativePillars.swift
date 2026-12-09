@@ -308,11 +308,10 @@ struct NativeSoulView: View {
                     }
                 }, skip: { skippedQuests.insert(id) })
             } else if planned.isEmpty,
-                      let weakest = traits.indices.filter({ !skippedQuests.contains(traits[$0]) }).min(by: { counts[$0] < counts[$1] }),
-                      let suggestion = HabitCatalog.current?.quests[traits[weakest]]?.first, suggestion.count == 2 {
-                let name = traits[weakest]
-                questCard(title: "Today’s quest · " + name, name: suggestion[1], done: {
-                    log.addHabit(name: suggestion[1], pillar: "soul", minutes: ["S": 15, "M": 30, "L": 60][suggestion[0]] ?? 15,
+                      let name = log.weakestTrait(date, excluding: skippedQuests),
+                      let suggestion = log.questRotation(name).first {
+                questCard(title: "Today’s quest · " + name, name: suggestion.text, done: {
+                    log.addHabit(name: suggestion.text, pillar: "soul", minutes: ["S": 15, "M": 30, "L": 60][suggestion.size] ?? 30,
                                  tag: "trait", value: name, done: true)
                 }, skip: { skippedQuests.insert(name) })
             } else {
@@ -353,10 +352,7 @@ struct NativeSoulView: View {
         }
         .sheet(isPresented: Binding(get: { trait != nil }, set: { if !$0 { trait = nil } })) {
             if let trait {
-                let quests = (HabitCatalog.current?.quests[trait] ?? []).compactMap { row -> (String, Int)? in
-                    guard row.count == 2 else { return nil }
-                    return (row[1], ["S": 15, "M": 30, "L": 60][row[0]] ?? 15)
-                }
+                let quests = log.questRotation(trait).map { ($0.text, ["S": 15, "M": 30, "L": 60][$0.size] ?? 30) }
                 ActivitySheet(log: log, name: trait, pillar: "soul", templates: quests)
             }
         }
