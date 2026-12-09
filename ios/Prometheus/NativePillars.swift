@@ -512,7 +512,7 @@ struct CloseDayView: View {
         var out: [(String, String, Bool)] = []
         if let heroName { out.append((heroName, "todo", true)) }
         for pillar in ["mind", "body"] { for area in focus[pillar] ?? [] { out.append((area, pillar, false)) } }
-        let used = Set(placed.compactMap { $0["name"] as? String })
+        let used = Set((log.blocks(tomorrow) + placed).compactMap { $0["name"] as? String })
         return out.filter { !used.contains($0.0) }
     }
 
