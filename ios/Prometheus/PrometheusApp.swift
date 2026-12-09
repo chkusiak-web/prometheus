@@ -412,14 +412,16 @@ struct MuscleFigure: View {
 
 struct PrometheusTile: ButtonStyle {
     var selected = false
+    var fill: Color = Palette.ink
+    var ink: Color = .white
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.prometheusBody.weight(.semibold))
-            .foregroundStyle(selected ? .white : Palette.ink)
+            .foregroundStyle(selected ? ink : Palette.ink)
             .padding(.horizontal, 8)
             .frame(minHeight: 44)
-            .background((selected ? Palette.ink : Palette.bone).opacity(configuration.isPressed ? 0.75 : 1),
+            .background((selected ? fill : Palette.bone).opacity(configuration.isPressed ? 0.75 : 1),
                         in: RoundedRectangle(cornerRadius: 8))
     }
 }
