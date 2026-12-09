@@ -287,7 +287,15 @@ struct NativeWorkoutView: View {
                             persist(next)
                         }
                         Spacer()
-                        Button("Add", systemImage: "plus") { swapSearch = ""; adding = true }
+                        Button("Set", systemImage: "plus") {
+                            var next = workout
+                            let last = next.ex[index].sets.last ?? NativeSet(w: 0, r: 10)
+                            next.ex[index].sets.append(NativeSet(w: last.w, r: last.r))
+                            persist(next)
+                        }.accessibilityLabel("Add a set")
+                        Spacer()
+                        Button("Exercise", systemImage: "plus") { swapSearch = ""; adding = true }
+                            .accessibilityLabel("Add an exercise")
                     }.font(.prometheusSmallBold).buttonStyle(.plain).padding(.vertical, 8)
                 }
             }.scrollIndicators(.hidden)
@@ -346,11 +354,11 @@ struct NativeWorkoutView: View {
                                 }
                                 Button {
                                     var next = workout
-                                    next.restUntil = (next.restUntil ?? NativeTraining.now) + 15_000
+                                    next.restUntil = (next.restUntil ?? NativeTraining.now) + 30_000
                                     persist(next)
                                 } label: {
-                                    Text("+15s").font(.prometheusSmallBold).underline().frame(minWidth: 64, minHeight: 36)
-                                }.buttonStyle(.plain).accessibilityLabel("Add 15 seconds")
+                                    Text("+30 s").font(.prometheusSmallBold).underline().frame(minWidth: 64, minHeight: 36)
+                                }.buttonStyle(.plain).accessibilityLabel("Add 30 seconds")
                             }.padding(.horizontal, 16).padding(.bottom, 8)
                         }.foregroundStyle(.white)
                     }

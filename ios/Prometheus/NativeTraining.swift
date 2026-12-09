@@ -222,11 +222,24 @@ enum NativeTraining {
 
     static var now: Double { Date().timeIntervalSince1970 * 1000 }
 
-    static func exercise(_ lift: LiftPrescription, prior: [NativeRun]) -> NativeExercise {
-        let weight = prior.reversed().lazy.flatMap(\.ex).first {
+    /// Double progression from the last time you did this lift (as on the web): every set at the top
+    /// of the range gives +5 lb and back to the bottom of the range; otherwise the same weight and +1 rep.
+    static func progression(_ lift: LiftPrescription, prior: [NativeRun]) -> (w: Double, r: Int) {
+        guard let last = prior.reversed().lazy.flatMap(\.ex).first(where: {
             $0.name == lift.name && $0.sets.contains { $0.done && $0.r > 0 }
-        }?.sets.last { $0.done && $0.r > 0 }?.w ?? startingWeight(lift.name)
-        return NativeExercise(name: lift.name, sets: Array(repeating: NativeSet(w: weight, r: lift.minimum), count: lift.count),
+        }) else { return (startingWeight(lift.name), lift.minimum) }
+        let done = last.sets.filter { $0.done && $0.r > 0 }
+        let weight = done.last?.w ?? startingWeight(lift.name)
+        let fewest = done.map(\.r).min() ?? lift.minimum
+        let weighted = (library[lift.name]?.weighted ?? true) && !lift.timed && weight > 0
+        if !weighted { return (weight, fewest + 1) }
+        if done.allSatisfy({ $0.r >= lift.maximum }) { return (weight + 5, lift.minimum) }
+        return (weight, min(lift.maximum, max(lift.minimum, fewest + 1)))
+    }
+
+    static func exercise(_ lift: LiftPrescription, prior: [NativeRun]) -> NativeExercise {
+        let start = progression(lift, prior: prior)
+        return NativeExercise(name: lift.name, sets: Array(repeating: NativeSet(w: start.w, r: start.r), count: lift.count),
                               restSeconds: lift.count >= 3 ? 90 : 60, perSide: lift.perSide,
                               targetRange: [lift.minimum, lift.maximum])
     }
