@@ -8,7 +8,8 @@ struct DayStatus {
     var mind = false
     var body = false
     var soul = false
-    /// Day won: 3+ check-offs with at least one each in Mind, Body and Soul. 8 of 8 water counts as the Body check.
+    /// Day won: 3+ check-offs with at least one each in Mind, Body and Soul. Water 8/8, or food within ±50 kcal
+    /// with every meal logged, counts as the Body check.
     var won: Bool { count >= 3 && mind && body && soul }
 }
 
@@ -17,11 +18,20 @@ extension NativeLog {
         let done = blocks(date).filter { $0["done"] as? Bool == true }
         let water = (dayMap[date]?["water"] as? Int ?? 0) >= 8
         var status = DayStatus()
-        status.count = done.count + (water ? 1 : 0)
+        status.count = done.count + (water || foodOnTarget(date) ? 1 : 0)
         status.mind = done.contains { $0["pillar"] as? String == "mind" }
-        status.body = water || done.contains { $0["pillar"] as? String == "body" }
+        status.body = water || foodOnTarget(date) || done.contains { $0["pillar"] as? String == "body" }
         status.soul = done.contains { $0["pillar"] as? String == "soul" }
         return status
+    }
+
+    /// Body check by food: every meal logged and the day within ±50 kcal of the target.
+    func foodOnTarget(_ date: String) -> Bool {
+        let entries = food[date] ?? []
+        let meals = Set(entries.compactMap { ($0["meal"] as? String)?.lowercased() })
+        guard ["breakfast", "lunch", "dinner"].allSatisfy(meals.contains) else { return false }
+        let total = entries.reduce(0.0) { $0 + (($1["kcal"] as? Double) ?? Double($1["kcal"] as? Int ?? 0)) }
+        return abs(total - Double(foodTarget)) <= 50
     }
 
     /// Minutes since midnight of the app day (past 1440 between midnight and the 4 AM rollover).
@@ -96,14 +106,40 @@ struct NativeTodayView: View {
     private var blocks: [[String: Any]] { log.blocks(today) }
     private var closed: Bool { log.dayMap[today]?["closedAt"] != nil }
 
+    /// Week spoil: win all 7 days to earn it. Tap to pick the next one on your list.
+    private var weekSpoilRow: some View {
+        let week = BodyDate.week(today)
+        let won = week.filter { $0 <= today && log.dayStatus($0).won }.count
+        let lost = week.contains { log.isLost($0) }
+        return Group {
+            if let spoil = log.weekSpoil(week[0]) {
+                Button { log.rotateWeekSpoil(week[0]) } label: {
+                    HStack(spacing: 6) {
+                        Text("WEEK SPOIL").font(.prometheusLabel).foregroundStyle(Palette.muted)
+                        Text(spoil).font(.prometheusSmallBold).underline()
+                        Spacer()
+                        Text(lost ? "Missed a day" : won == 7 ? "Earned" : "\(won) of 7 won")
+                            .font(.prometheusCaption).foregroundStyle(Palette.muted)
+                    }
+                    .padding(.horizontal, 4).frame(minHeight: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Week spoil, \(spoil). \(won) of 7 days won. Tap to change.")
+            }
+        }
+    }
+
     var body: some View {
         let mins = NativeLog.appMinutes
         VStack(alignment: .leading, spacing: 10) {
             header
+            weekSpoilRow
             if BodyDate.today == BodyDate.reviewSunday(today),
                (log.root["bodyReviews"] as? [String: Any])?[today] == nil {
                 Button("Sunday review due") { review = true }.buttonStyle(PrometheusPill())
             }
+            ForfeitCard(log: log, today: today)
             if let missed = missedPrompt { doItNow(missed) }
             upNext(mins)
             if mins >= 18 * 60 && !closed { closeCard }

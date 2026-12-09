@@ -62,7 +62,10 @@ struct NativeHeroView: View {
                 case .quest: questEditor
                 case .goals: goalsPanel
                 case .settings:
-                    PSheet(kicker: "Hero", title: "Settings") { BackupView(onImport: log.reload) }
+                    PSheet(kicker: "Hero", title: "Settings") {
+                        StakesSettings(log: log)
+                        BackupView(onImport: log.reload)
+                    }
                 case .mind, .body, .soul: detail(selected)
                 }
             }
