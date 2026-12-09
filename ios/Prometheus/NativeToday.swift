@@ -318,6 +318,13 @@ struct NativeTodayView: View {
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 14).padding(.horizontal, 16)
+        .onAppear {
+            // First showing: pick the task at random and keep it, as the web app does.
+            if (log.root["withholds"] as? [String: Any])?[missed.date] == nil {
+                let task = ([missed.task] + [missed.alternative].compactMap { $0 }).randomElement() ?? missed.task
+                saveMissed(missed.date, recorded: missed.recorded, task: task, done: false)
+            }
+        }
         .background(Palette.ink, in: RoundedRectangle(cornerRadius: 18))
     }
 
@@ -548,7 +555,7 @@ struct NativeTodayView: View {
         let plan = log.root["plan"] as? [String: Any]
         let tasks = (plan?["wh"] as? [String] ?? ["Take a 20-minute walk", "Tidy your desk", "Do the dishes"]).filter { !$0.isEmpty }
         let task = saved?["task"] as? String ?? tasks.first ?? "Tidy your desk"
-        return (yesterday, task, saved?["missed"] as? [String] ?? missing, tasks.first { $0 != task })
+        return (yesterday, task, saved?["missed"] as? [String] ?? missing, tasks.filter { $0 != task }.randomElement())
     }
 
     private func saveMissed(_ date: String, recorded: [String], task: String, done: Bool) {
@@ -677,10 +684,26 @@ struct BlockActions: View {
         blocks.sort { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
     }
 
+    /// Extend, then push later blocks it now overlaps, in a cascade (as on the web).
+    /// Done blocks and calendar events never move, so the cascade stops at them.
     static func extend(_ id: String, by minutes: Int, in blocks: inout [[String: Any]]) {
-        guard let i = blocks.firstIndex(where: { $0["id"] as? String == id }) else { return }
+        blocks.sort { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
+        guard var i = blocks.firstIndex(where: { $0["id"] as? String == id }) else { return }
         let start = blocks[i]["start"] as? Int ?? 0
         blocks[i]["len"] = min(1680 - start, min(360, (blocks[i]["len"] as? Int ?? 30) + minutes))
+        while i < blocks.count - 1 {
+            let end = (blocks[i]["start"] as? Int ?? 0) + (blocks[i]["len"] as? Int ?? 30)
+            let next = blocks[i + 1]
+            guard let nextStart = next["start"] as? Int, nextStart < end,
+                  next["done"] as? Bool != true, !isFixed(next) else { break }
+            blocks[i + 1]["start"] = min(1680 - (next["len"] as? Int ?? 30), end)
+            i += 1
+        }
+    }
+
+    /// Calendar events keep their time.
+    static func isFixed(_ block: [String: Any]) -> Bool {
+        block["event"] as? Bool == true || block["calendar"] != nil || block["calId"] != nil
     }
 }
 
