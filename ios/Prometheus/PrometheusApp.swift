@@ -4,6 +4,7 @@ import CoreText
 
 @main
 struct PrometheusApp: App {
+    @UIApplicationDelegateAdaptor(ReminderDelegate.self) private var reminderDelegate
     init() {
         if let url = Bundle.main.url(forResource: "Archivo-Variable", withExtension: "ttf", subdirectory: "Fonts") {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
@@ -97,7 +98,10 @@ private struct PrometheusRootView: View {
             .toolbar(.hidden, for: .navigationBar)
             .id(appDay)
             .onChange(of: selection) { _, _ in log.reload() }
-            .onChange(of: scenePhase) { _, phase in if phase == .active { checkRollover() } }
+            .onChange(of: scenePhase) { _, phase in
+                // Reload too: a mood tapped on a notification is saved while the app is in the background.
+                if phase == .active { log.reload(); checkRollover() }
+            }
             .onReceive(clock) { _ in checkRollover() }
             .sheet(item: $bodyTool) { BodyToolView(log: log, tool: $0) }
             .alert("Could not save or load data", isPresented: Binding(get: { log.error != nil }, set: { if !$0 { log.error = nil } })) {

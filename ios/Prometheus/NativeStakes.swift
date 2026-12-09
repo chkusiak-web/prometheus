@@ -96,29 +96,28 @@ struct ForfeitCard: View {
             if let entry, entry["done"] as? Bool != true {
                 let size = entry["size"] as? String ?? "S"
                 let misses = entry["misses"] as? Int ?? 1
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("YESTERDAY WASN’T WON").font(.prometheusLabel).foregroundStyle(Palette.stone)
                     Text("Forfeit: " + (entry["name"] as? String ?? "").lowercased() + " today")
-                        .font(.prometheusCondensed(26)).textCase(.uppercase).lineLimit(2).minimumScaleFactor(0.7)
+                        .font(.prometheusCondensed(24)).textCase(.uppercase).lineLimit(1).minimumScaleFactor(0.6)
                     HStack(spacing: 8) {
                         Text(NativeLog.forfeitSizes[size] ?? "Small").font(.prometheusCaptionBold)
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(size == "L" ? Palette.ember : size == "M" ? Color(hex: "#FFB000") : Palette.charcoal,
                                         in: Capsule())
                             .foregroundStyle(size == "M" ? Palette.ink : .white)
-                        Text(["1st", "2nd", "3rd"][min(2, max(0, misses - 1))] + " miss in a row")
-                            .font(.prometheusCaption).foregroundStyle(Palette.stone)
+                        Text(["1st", "2nd", "3rd"][min(2, max(0, misses - 1))] + " miss in a row · honor system")
+                            .font(.prometheusCaption).foregroundStyle(Palette.stone).lineLimit(1).minimumScaleFactor(0.8)
+                        Spacer(minLength: 4)
+                        Button("Got it") {
+                            log.acknowledgeForfeit(for: today)
+                            self.entry?["done"] = true
+                        }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
                     }
-                    Text("Rolled from your list. Honor system. Do it today.")
-                        .font(.prometheusSmall).foregroundStyle(Palette.stone)
-                    Button("Got it") {
-                        log.acknowledgeForfeit(for: today)
-                        self.entry?["done"] = true
-                    }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 14).padding(.horizontal, 16)
+                .padding(.vertical, 12).padding(.horizontal, 16)
                 .background(Palette.ink, in: RoundedRectangle(cornerRadius: 22))
             }
         }
