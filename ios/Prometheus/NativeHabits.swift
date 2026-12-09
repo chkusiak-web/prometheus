@@ -98,6 +98,14 @@ extension NativeLog {
         return targets.keys.filter { $0 <= key }.max().flatMap { targets[$0] }
     }
 
+    /// Share of the given week's days with at least one finished soul block.
+    /// The Soul tab and the Hero dashboard both read this, so they always agree.
+    func soulScore(_ dates: [String]) -> Double {
+        Double(dates.filter { date in blocks(date).contains {
+            $0["pillar"] as? String == "soul" && $0["done"] as? Bool == true
+        } }.count) / Double(max(1, dates.count))
+    }
+
     func liftDays(in dates: [String]) -> Int {
         Set(workouts.compactMap { raw -> String? in
             guard let workout = decode(raw, as: NativeRun.self), workout.endedAt != nil, dates.contains(workout.day),

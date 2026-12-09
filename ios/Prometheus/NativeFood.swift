@@ -214,7 +214,7 @@ struct NativeFoodView: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(abs(remaining).formatted())
-                        .font(.system(size: 49, weight: .black).width(.condensed))
+                        .font(.prometheusStat(52)).monospacedDigit()
                         .foregroundStyle(remaining < 0 ? Palette.ember : .white)
                     Text("kcal \(remaining < 0 ? "over" : "left") · \(log.foodTarget.formatted()) target")
                         .font(.prometheusCaption).foregroundStyle(Palette.stone)
@@ -228,7 +228,7 @@ struct NativeFoodView: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text("7-DAY AVERAGE").font(.prometheusLabel).foregroundStyle(Palette.stone)
                 HStack(alignment: .firstTextBaseline) {
-                    Text(trackedCalories.isEmpty ? "–" : average.formatted()).font(.prometheusTitle)
+                    Text(trackedCalories.isEmpty ? "–" : average.formatted()).font(.prometheusStat(36)).monospacedDigit()
                     Text("/ \(log.foodTarget.formatted()) kcal").font(.prometheusSmall).foregroundStyle(Palette.stone)
                 }
                 ProgressView(value: min(1, Double(average) / Double(log.foodTarget)))
@@ -434,7 +434,10 @@ private struct FoodPortion: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(food.name.uppercased()).font(.prometheusTitle).accessibilityAddTraits(.isHeader)
-                    Text("\(energy) kcal").font(.system(size: 47, weight: .black).width(.condensed))
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text("\(energy)").font(.prometheusStat(52)).monospacedDigit()
+                        Text("kcal").font(.prometheusSmall).foregroundStyle(Palette.stone)
+                    }
                     HStack(spacing: 16) {
                         Text("P \(grams(food.protein))g")
                         Text("C \(grams(food.carbs))g")

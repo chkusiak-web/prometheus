@@ -26,8 +26,8 @@ struct AgendaEdit: View {
 
     private var destination: String { BodyDate.key(day) }
     private var title: String {
-        if block != nil { return "EDIT BLOCK" }
-        return source == BodyDate.today ? "ADD TO TODAY" : "ADD TO TOMORROW"
+        if block != nil { return "Edit block" }
+        return source == BodyDate.today ? "Add to today" : "Add to tomorrow"
     }
     private let durations = [15, 30, 45, 60, 90, 120]
 
@@ -63,75 +63,72 @@ struct AgendaEdit: View {
             }.prefix(5).map { $0 }
     }
 
+    private var accent: Color { Palette.pillar(pillar) }
+    private var accentInk: Color { pillar == "soul" ? Palette.ink : .white }
+    private var kicker: String {
+        let free = slots.first.map { "next free " + AgendaEdit.timeLabel($0) } ?? "no free slots"
+        return (destination == BodyDate.today ? "Today · " : TodayFormat.headDate(destination) + " · ") + free
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(title).font(.prometheusTitle).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Close", systemImage: "xmark") { dismiss() }
-                    .labelStyle(.iconOnly).frame(width: 44, height: 44).buttonStyle(.plain)
+        PSheet(kicker: kicker, title: title, detents: block == nil && pillar == nil ? [.medium, .large] : [.large]) {
+            PSectionLabel(text: "Pillar")
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
+                ForEach(["mind", "body", "soul", "todo"], id: \.self) { item in
+                    Button { withAnimation(.smooth(duration: 0.2)) { pillar = item } } label: {
+                        HStack(spacing: 8) {
+                            Circle().fill(Palette.pillar(item)).frame(width: 8, height: 8)
+                                .opacity(pillar == item ? 0 : 1)
+                            Text(item == "todo" ? "To-do" : item.capitalized)
+                        }.frame(maxWidth: .infinity)
+                    }.buttonStyle(PrometheusTile(selected: pillar == item, fill: Palette.pillar(item),
+                                                 ink: item == "soul" ? Palette.ink : .white))
+                        .accessibilityAddTraits(pillar == item ? .isSelected : [])
+                }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("PILLAR").font(.prometheusLabel).foregroundStyle(Palette.muted)
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
-                        ForEach(["mind", "body", "soul", "todo"], id: \.self) { item in
-                            Button { pillar = item } label: {
-                                Text(item == "todo" ? "To-do" : item.capitalized).frame(maxWidth: .infinity)
-                            }.buttonStyle(PrometheusTile(selected: pillar == item))
-                                .accessibilityAddTraits(pillar == item ? .isSelected : [])
-                        }
-                    }
-                    if pillar != nil {
-                        TextField("Or write your own", text: $name)
-                            .font(.prometheusBody).padding(12)
-                            .background(Palette.bone, in: RoundedRectangle(cornerRadius: 10))
-                            .accessibilityLabel("Block name")
-                        if !suggestions.isEmpty {
-                            Text("PREVIOUS BLOCKS").font(.prometheusLabel).foregroundStyle(Palette.muted)
-                            ForEach(suggestions, id: \.name) { item in
-                                Button {
-                                    name = item.name
-                                    length = item.minutes
-                                } label: {
-                                    HStack {
-                                        Text(item.name)
-                                        Spacer()
-                                        Text("\(item.minutes) min").foregroundStyle(Palette.muted)
-                                    }
-                                }.buttonStyle(PrometheusTile())
-                                    .accessibilityLabel(item.name)
-                                    .accessibilityValue("\(item.minutes) minutes")
-                            }
-                        }
-                        Text("HOW LONG").font(.prometheusLabel).foregroundStyle(Palette.muted)
-                        choices(Array(Set(durations + [length])).sorted(), selected: length, label: { "\($0) min" }) { length = $0 }
-                        if block != nil {
-                            DatePicker("Date", selection: $day, displayedComponents: .date).font(.prometheusBody)
-                        }
-                        Text(destination == BodyDate.today ? "FREE TODAY" : "FREE SLOTS")
-                            .font(.prometheusLabel).foregroundStyle(Palette.muted)
-                        choices(Array(Set(slots + [start].compactMap { $0 })).sorted(),
-                                selected: start, label: AgendaEdit.timeLabel) { start = $0 }
-                        Button("Not yet") { start = nil }.buttonStyle(PrometheusTile(selected: start == nil))
-                        if block != nil {
-                            HStack {
-                                Button("Duplicate") { save(copy: true) }
-                                Spacer()
-                                Button("Remove", role: .destructive) { confirmRemove = true }.foregroundStyle(Palette.ember)
-                            }.buttonStyle(.plain).font(.prometheusBody)
-                        }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.scrollDismissesKeyboard(.interactively)
+            .sensoryFeedback(.selection, trigger: pillar)
             if pillar != nil {
-                Button { save(copy: false) } label: {
-                    Text(block == nil ? "Add" : "Save").frame(maxWidth: .infinity)
-                }.buttonStyle(PrometheusPill()).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                PField(label: "Name", text: $name, prompt: "Or write your own")
+                if !suggestions.isEmpty {
+                    PSectionLabel(text: "Previous blocks")
+                    ForEach(suggestions, id: \.name) { item in
+                        Button {
+                            name = item.name
+                            length = item.minutes
+                        } label: {
+                            HStack {
+                                Text(item.name)
+                                Spacer()
+                                Text("\(item.minutes) min").foregroundStyle(Palette.muted)
+                            }
+                        }.buttonStyle(PrometheusTile(selected: name == item.name, fill: accent, ink: accentInk))
+                            .accessibilityLabel(item.name)
+                            .accessibilityValue("\(item.minutes) minutes")
+                    }
+                }
+                PSectionLabel(text: "How long")
+                choices(Array(Set(durations + [length])).sorted(), selected: length, label: { "\($0) min" }) { length = $0 }
+                if block != nil {
+                    DatePicker("Date", selection: $day, displayedComponents: .date).font(.prometheusBody)
+                }
+                PSectionLabel(text: destination == BodyDate.today ? "Free today" : "Free slots")
+                choices(Array(Set(slots + [start].compactMap { $0 })).sorted(),
+                        selected: start, label: AgendaEdit.timeLabel) { start = $0 }
+                Button("Not yet") { start = nil }.buttonStyle(PrometheusTile(selected: start == nil, fill: accent, ink: accentInk))
+                if block != nil {
+                    HStack {
+                        Button("Duplicate") { save(copy: true) }
+                        Spacer()
+                        Button("Remove", role: .destructive) { confirmRemove = true }.foregroundStyle(Palette.ember)
+                    }.buttonStyle(.plain).font(.prometheusBody).frame(minHeight: 44)
+                }
+            }
+        } footer: {
+            if pillar != nil {
+                PPrimaryButton(title: block == nil ? "Add" : "Save",
+                               enabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) { save(copy: false) }
             }
         }
-        .padding(16).padding(.top, 10).foregroundStyle(Palette.ink).tint(Palette.ink)
-        .presentationBackground(Palette.paper).presentationDragIndicator(.visible)
         .confirmationDialog("Remove this block?", isPresented: $confirmRemove) {
             Button("Remove", role: .destructive) {
                 guard let block else { return }
@@ -154,15 +151,14 @@ struct AgendaEdit: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], spacing: 6) {
             ForEach(values, id: \.self) { value in
                 Button { action(value) } label: { Text(label(value)).frame(maxWidth: .infinity) }
-                    .buttonStyle(PrometheusTile(selected: selected == value))
+                    .buttonStyle(PrometheusTile(selected: selected == value, fill: accent, ink: accentInk))
                     .accessibilityAddTraits(selected == value ? .isSelected : [])
             }
         }
     }
 
     static func timeLabel(_ minutes: Int) -> String {
-        let base = Calendar.current.startOfDay(for: .now)
-        return base.addingTimeInterval(Double(minutes % 1440) * 60).formatted(.dateTime.hour().minute())
+        TodayFormat.time(minutes)
     }
 
     private func save(copy: Bool) {

@@ -12,6 +12,7 @@ struct NativeWorkoutView: View {
     @State private var removed: Set<Int> = []
     @State private var added: [LiftPrescription] = []
     @State private var adding = false
+    @State private var summary: NativeRun?
 
     private let today = BodyDate.today
     private var dates: [String] { NativeTraining.dates(in: log.root, today: today) }
@@ -37,7 +38,9 @@ struct NativeWorkoutView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let run, !run.ex.isEmpty {
+            if let summary {
+                finishSummary(summary)
+            } else if let run, !run.ex.isEmpty {
                 runner(run)
             } else {
                 HStack {
@@ -86,9 +89,9 @@ struct NativeWorkoutView: View {
             }
         }
         .foregroundStyle(Palette.ink)
-        .background((run == nil ? Palette.paper : Palette.ink).ignoresSafeArea())
+        .background((run == nil && summary == nil ? Palette.paper : Palette.ink).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .preferredColorScheme(run == nil ? .light : .dark)
+        .preferredColorScheme(run == nil && summary == nil ? .light : .dark)
         .sheet(isPresented: $showingSchedule) { TrainingSchedule(log: log, today: today) }
         .onAppear { run = log.decode(log.root["run"], as: NativeRun.self) }
         .confirmationDialog("Discard this workout?", isPresented: $discard) {
@@ -204,7 +207,7 @@ struct NativeWorkoutView: View {
                 }.accessibilityLabel("Workout options")
                 Spacer()
                 VStack(spacing: 3) {
-                    Text(workout.name).font(.prometheusTitle).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(workout.name.uppercased()).font(.prometheusLabel).tracking(0.9).lineLimit(1)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let seconds = max(0, Int(context.date.timeIntervalSince1970 - workout.startedAt / 1000))
                         Text(clockLabel(seconds)).font(.prometheusCaption.monospacedDigit()).foregroundStyle(Palette.stone)
@@ -248,25 +251,32 @@ struct NativeWorkoutView: View {
                     }
                     ForEach(exercise.sets.indices, id: \.self) { position in
                         let set = exercise.sets[position]
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("SET \(position + 1)").font(.prometheusLabel)
-                                Spacer()
+                        let active = position == pending
+                        HStack(spacing: 8) {
+                            Text("\(position + 1)").font(.prometheusStat(22)).monospacedDigit()
+                                .frame(width: 26)
+                                .foregroundStyle(active ? Palette.ink : set.done ? Color(hex: "#13A06F") : Palette.stone)
+                            if active {
+                                if kind.weighted {
+                                    inlineStepper(set.w.formatted(), unit: "lb", label: "Weight") { delta in
+                                        change(index, position) { $0.w = min(2000, max(0, $0.w + Double(delta) * 5)) }
+                                    }
+                                }
+                                inlineStepper("\(set.r)", unit: kind.unit, label: kind.unit.capitalized) { delta in
+                                    change(index, position) { $0.r = min(999, max(1, $0.r + delta)) }
+                                }
+                            } else {
                                 Text(setLabel(set, kind: kind) + (exercise.perSide == true ? " per side" : ""))
-                                    .monospacedDigit()
+                                    .font(.prometheusBody).monospacedDigit()
+                                Spacer()
                                 if set.done { Image(systemName: "checkmark").foregroundStyle(Color(hex: "#13A06F")) }
                             }
-                            if position == pending {
-                                if kind.weighted {
-                                    Stepper("Weight · \(set.w.formatted()) lb", value: Binding(get: { set.w }, set: { value in
-                                        change(index, position) { $0.w = value }
-                                    }), in: 0...2000, step: 5)
-                                }
-                                Stepper("\(set.r) \(kind.unit)", value: Binding(get: { set.r }, set: { value in
-                                    change(index, position) { $0.r = value }
-                                }), in: 1...999)
-                            }
-                        }.prometheusCard(fill: Palette.charcoal)
+                        }
+                        .padding(.horizontal, 10).frame(minHeight: 56)
+                        .foregroundStyle(active ? Palette.ink : .white)
+                        .background(active ? Color.white : Palette.charcoal, in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityElement(children: active ? .contain : .combine)
+                        .accessibilityLabel("Set \(position + 1)")
                     }
                     HStack {
                         Button("Swap") { swapSearch = ""; swapIndex = index }.disabled(pending == nil)
@@ -303,34 +313,135 @@ struct NativeWorkoutView: View {
             }.labelStyle(.iconOnly).buttonStyle(.plain)
         }
         .padding(16).foregroundStyle(.white).tint(.white).environment(\.colorScheme, .dark)
+        .sensoryFeedback(.impact(weight: .medium), trigger: workout.ex.reduce(0) { $0 + $1.sets.filter(\.done).count })
         .overlay {
             if let end = workout.restUntil {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let left = max(0, Int(ceil((end - context.date.timeIntervalSince1970 * 1000) / 1000)))
                     if left > 0 {
                         let duration = max(1, exercise.restSeconds ?? 60)
+                        let upcoming = exercise.sets.first { !$0.done }
                         ZStack {
-                            Palette.ink.ignoresSafeArea()
-                            VStack(spacing: 24) {
-                                Text("REST").font(.prometheusLabel).foregroundStyle(Palette.stone)
+                            Palette.ink.opacity(0.97).ignoresSafeArea()
+                            VStack(spacing: 18) {
+                                Spacer()
                                 ZStack {
-                                    Circle().strokeBorder(Palette.charcoal, lineWidth: 9)
                                     Circle().trim(from: 0, to: min(1, Double(left) / Double(duration)))
-                                        .stroke(.white, style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                                        .rotationEffect(.degrees(-90)).padding(5)
-                                    Text(clockLabel(left)).font(.system(size: 55, weight: .black).monospacedDigit().width(.condensed))
-                                }.frame(width: 200, height: 200).accessibilityLabel("\(left) seconds remaining")
-                                Button("Skip rest") {
+                                        .stroke(.white, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                                        .rotationEffect(.degrees(-90))
+                                        .animation(.linear(duration: 1), value: left)
+                                    Text(clockLabel(left)).font(.prometheusStat(64)).monospacedDigit()
+                                        .contentTransition(.numericText(countsDown: true))
+                                }.frame(width: 200, height: 200)
+                                    .accessibilityElement().accessibilityLabel("Rest, \(left) seconds remaining")
+                                if let upcoming {
+                                    Text("Next · " + (kind.weighted ? "\(upcoming.w.formatted()) × \(upcoming.r)" : "\(upcoming.r) \(kind.unit)"))
+                                        .font(.prometheusSmall.bold()).foregroundStyle(Palette.stone)
+                                }
+                                Spacer()
+                                PPrimaryButton(title: "Skip", fill: .white, ink: Palette.ink) {
                                     var next = workout
                                     next.restUntil = nil
                                     persist(next)
-                                }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
-                            }
+                                }
+                                Button {
+                                    var next = workout
+                                    next.restUntil = (next.restUntil ?? NativeTraining.now) + 15_000
+                                    persist(next)
+                                } label: {
+                                    Text("+15s").font(.prometheusSmall.bold()).underline().frame(minWidth: 64, minHeight: 36)
+                                }.buttonStyle(.plain).accessibilityLabel("Add 15 seconds")
+                            }.padding(.horizontal, 16).padding(.bottom, 8)
                         }.foregroundStyle(.white)
                     }
                 }
             }
         }
+    }
+
+    private func finishSummary(_ workout: NativeRun) -> some View {
+        let sets = workout.ex.flatMap { exercise in exercise.sets.filter { $0.done && $0.r > 0 } }
+        let volume = workout.ex.reduce(0.0) { total, exercise in
+            let weighted = (NativeTraining.library[exercise.name] ?? ExerciseKind(weighted: true)).weighted
+            return total + (weighted ? exercise.sets.filter(\.done).reduce(0) { $0 + $1.w * Double($1.r) } : 0)
+        }
+        let seconds = Int(((workout.endedAt ?? NativeTraining.now) - workout.startedAt) / 1000)
+        let earlier = prior.filter { $0.id != workout.id }
+        let records: [(String, Double)] = workout.ex.compactMap { exercise in
+            guard (NativeTraining.library[exercise.name] ?? ExerciseKind(weighted: true)).weighted,
+                  let best = exercise.sets.filter({ $0.done && $0.r > 0 }).map(\.w).max(), best > 0 else { return nil }
+            let before = earlier.flatMap { $0.ex.filter { $0.name == exercise.name }.flatMap(\.sets) }.filter(\.done).map(\.w)
+            guard !before.isEmpty, best > (before.max() ?? 0) else { return nil }
+            return (exercise.name, best)
+        }
+        var order: [String] = []
+        for exercise in workout.ex where exercise.sets.contains(where: \.done) {
+            for muscle in NativeTraining.muscles[exercise.name] ?? [] where !order.contains(muscle) { order.append(muscle) }
+        }
+        let primary = Set(workout.ex.compactMap { (NativeTraining.muscles[$0.name] ?? []).first })
+        let highlights = Dictionary(uniqueKeysWithValues: order.map { ($0, primary.contains($0) ? Palette.ember : Palette.ember.opacity(0.55)) })
+        return VStack(alignment: .leading, spacing: 14) {
+            Button { summary = nil; dismiss() } label: {
+                Image(systemName: "chevron.left").font(.system(size: 15, weight: .bold))
+                    .frame(width: 40, height: 40).background(Palette.charcoal, in: Circle())
+            }.buttonStyle(.plain).accessibilityLabel("Back")
+            Text(workout.name.uppercased()).font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+                summaryCard("Time", clockLabel(seconds), unit: nil)
+                summaryCard("Volume", volume.formatted(.number.precision(.fractionLength(0))), unit: "lb")
+                summaryCard("Sets", "\(sets.count)", unit: nil)
+                summaryCard("PRs", "\(records.count)", unit: nil)
+            }
+            HStack(alignment: .center, spacing: 14) {
+                HStack(spacing: 2) {
+                    MuscleFigure(back: false, highlights: highlights)
+                    MuscleFigure(back: true, highlights: highlights)
+                }.frame(width: 160, height: 170).accessibilityHidden(true)
+                FlowChips(items: order.prefix(6).map { ($0, primary.contains($0)) })
+            }
+            if !records.isEmpty {
+                Divider().overlay(Palette.charcoal)
+                ForEach(records, id: \.0) { record in
+                    HStack {
+                        Text(record.0).font(.prometheusSmall.bold())
+                        Spacer()
+                        Text("\(record.1.formatted()) · PR").font(.prometheusSmall.bold()).foregroundStyle(Color(hex: "#FFB000"))
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            PPrimaryButton(title: "Done", fill: .white, ink: Palette.ink) { summary = nil; dismiss() }
+        }
+        .padding(16).foregroundStyle(.white)
+        .sensoryFeedback(.success, trigger: workout.id)
+    }
+
+    private func summaryCard(_ label: String, _ value: String, unit: String?) -> some View {
+        PStat(value: value + (unit.map { " \($0)" } ?? ""), label: label, size: 32, ink: .white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14).background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// Compact white-pill stepper: − value unit +.
+    private func inlineStepper(_ value: String, unit: String, label: String, step: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 2) {
+            Button { step(-1) } label: {
+                Image(systemName: "minus").font(.system(size: 14, weight: .bold)).frame(width: 36, height: 44)
+            }.accessibilityLabel("Decrease \(label.lowercased())")
+            VStack(spacing: -2) {
+                Text(value).font(.prometheusStat(24)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+                Text(unit.uppercased()).font(.system(size: 9, weight: .bold)).tracking(0.6).foregroundStyle(Palette.muted)
+            }.frame(minWidth: 44).accessibilityHidden(true)
+            Button { step(1) } label: {
+                Image(systemName: "plus").font(.system(size: 14, weight: .bold)).frame(width: 36, height: 44)
+            }.accessibilityLabel("Increase \(label.lowercased())")
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .background(Palette.bone, in: Capsule())
+        .accessibilityElement(children: .contain)
+        .accessibilityValue("\(value) \(unit)")
     }
 
     private func setLabel(_ set: NativeSet, kind: ExerciseKind) -> String {
@@ -421,7 +532,11 @@ struct NativeWorkoutView: View {
             day["blocks"] = blocks.sorted { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
             days[finished.day] = day
             root["days"] = days
-        }) { run = nil; pick(nil) }
+        }) {
+            summary = finished
+            run = nil
+            pick(nil)
+        }
     }
 }
 
@@ -504,4 +619,24 @@ struct TrainingSchedule: View {
         }
     }
 
+}
+
+
+/// Muscle chips for the finish screen: worked muscles in ember, supporting ones in charcoal.
+private struct FlowChips: View {
+    let items: [(String, Bool)]
+
+    var body: some View {
+        let rows = stride(from: 0, to: items.count, by: 2).map { Array(items[$0..<min($0 + 2, items.count)]) }
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(rows.indices, id: \.self) { row in
+                HStack(spacing: 6) {
+                    ForEach(rows[row], id: \.0) { item in
+                        Text(item.0).font(.system(size: 12, weight: .bold)).padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(item.1 ? Palette.ember : Palette.charcoal, in: Capsule())
+                    }
+                }
+            }
+        }
+    }
 }

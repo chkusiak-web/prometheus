@@ -18,6 +18,7 @@ private struct BackupDocument: FileDocument {
 }
 
 struct BackupView: View {
+    var onImport: () -> Void = {}
     @State private var stored: BackupSnapshot?
     @State private var candidate: BackupSnapshot?
     @State private var importing = false
@@ -25,23 +26,19 @@ struct BackupView: View {
     @State private var message: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Backup").font(.prometheusHeadline).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 10) {
+            PSectionLabel(text: "Backup", trailing: stored == nil ? nil : "Saved on this device")
             if let stored {
-                Text("Saved on this device").font(.prometheusSmall)
                 summary(stored)
-                Button("Export backup") { exporting = true }
+                PPrimaryButton(title: "Export backup") { exporting = true }
             } else {
                 Text("In the web app, go to Hero → Settings → Save backup. Then choose that JSON file here.")
-                    .font(.prometheusSmall)
+                    .font(.prometheusSmall).foregroundStyle(Palette.muted)
             }
-            Button("Import backup") { importing = true }
-                .buttonStyle(.bordered)
-            if let message { Text(message).font(.prometheusSmall) }
+            PPrimaryButton(title: "Import backup", fill: Palette.bone, ink: Palette.ink) { importing = true }
+            if let message { Text(message).font(.prometheusSmall).foregroundStyle(Palette.muted) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(.background, in: RoundedRectangle(cornerRadius: 20))
         .task {
             do { stored = try BackupStorage.appStorage().load() }
             catch { message = "Could not read the saved backup: \(error.localizedDescription)" }
@@ -98,12 +95,13 @@ struct BackupView: View {
     }
 
     private func summary(_ backup: BackupSnapshot) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 2) {
             ForEach(backup.counts, id: \.label) { entry in
-                LabeledContent(entry.label, value: entry.count.formatted())
+                PValueRow(label: entry.label, value: entry.count.formatted())
             }
         }
-        .font(.prometheusSmall)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func save(_ backup: BackupSnapshot) {
@@ -111,6 +109,7 @@ struct BackupView: View {
             try BackupStorage.appStorage().save(backup)
             stored = backup
             candidate = nil
+            onImport()
             message = "Backup imported."
         } catch {
             candidate = nil
