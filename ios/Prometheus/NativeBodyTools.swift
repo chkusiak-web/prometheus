@@ -177,7 +177,10 @@ struct BodyToolView: View {
             .padding(.top, 6)
         } footer: {
             PPrimaryButton(title: "Save weigh-in", enabled: valid) {
-                if let value = decimal(number), log.setNumber(value, field: "weights", on: key) { dismiss() }
+                if let value = decimal(number), log.setNumber(value, field: "weights", on: key) {
+                    if key == BodyDate.today { Health.saveWeight(value, log: log) }
+                    dismiss()
+                }
             }
         }
     }

@@ -541,6 +541,8 @@ struct NativeWorkoutView: View {
             days[finished.day] = day
             root["days"] = days
         }) {
+            Health.saveWorkout(start: Date(timeIntervalSince1970: finished.startedAt / 1000),
+                               end: Date(timeIntervalSince1970: (finished.endedAt ?? NativeTraining.now) / 1000), log: log)
             summary = finished
             run = nil
             pick(nil)

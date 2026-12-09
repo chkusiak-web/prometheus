@@ -100,7 +100,7 @@ private struct PrometheusRootView: View {
             .onChange(of: selection) { _, _ in log.reload() }
             .onChange(of: scenePhase) { _, phase in
                 // Reload too: a mood tapped on a notification is saved while the app is in the background.
-                if phase == .active { log.reload(); checkRollover() }
+                if phase == .active { log.reload(); checkRollover(); Task { await Health.sync(log) } }
             }
             .onReceive(clock) { _ in checkRollover() }
             .sheet(item: $bodyTool) { BodyToolView(log: log, tool: $0) }
