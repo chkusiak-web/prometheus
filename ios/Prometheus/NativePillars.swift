@@ -123,14 +123,27 @@ private struct EmotionCheckIn: View {
     @State private var word: String?
     @State private var stress = 3
     @State private var drive = 3
+    @State private var addedQuest: (name: String, reason: String)?
     var initialCorner: HabitCatalog.Corner?
+
+    /// Stress 4–5, Drive 1 or Drive 5 puts a short Emotion quest on today (as on the web).
+    private func emotionQuest() -> (name: String, reason: String)? {
+        let area = stress >= 4 ? "Stress" : drive == 1 ? "Drive" : drive == 5 ? "Stability" : nil
+        guard let area, let all = HabitCatalog.current?.tasks[area], !all.isEmpty else { return nil }
+        let onToday = Set(log.blocks(BodyDate.today).compactMap { $0["name"] as? String })
+        let pool = all.filter { $0.minutes <= 15 && !onToday.contains($0.name) }
+        guard let task = (pool.isEmpty ? all : pool).randomElement() else { return nil }
+        log.addHabit(name: task.name, pillar: "mind", minutes: task.minutes, tag: "area", value: area, done: false)
+        let reason = stress >= 4 ? "stress is high" : drive == 1 ? "drive is low" : "drive is maxed out"
+        return (task.name, reason)
+    }
 
     var body: some View {
         let entries = log.root["checkins"] as? [[String: Any]] ?? []
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    if let corner {
+                    if let corner, addedQuest == nil {
                         Button(corner.n, systemImage: "chevron.left") { self.corner = nil; word = nil }
                             .font(.prometheusSmallBold).buttonStyle(.plain)
                     } else {
@@ -141,7 +154,13 @@ private struct EmotionCheckIn: View {
                     Button("Close", systemImage: "xmark") { dismiss() }
                         .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 44, height: 44)
                 }
-                if let corner {
+                if let addedQuest {
+                    Text("ADDED TO TODAY").font(.prometheusLabel).foregroundStyle(Palette.muted)
+                    Text(addedQuest.name.uppercased()).font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+                    Text("A short Emotion quest, because \(addedQuest.reason). It counts as Mind.")
+                        .font(.prometheusBody).foregroundStyle(Palette.muted)
+                    PPrimaryButton(title: "OK") { dismiss() }
+                } else if let corner {
                     Text("PICK THE WORD").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
                     let counts = entries.reduce(into: [String: Int]()) { result, entry in
                         if let value = entry["word"] as? String { result[value, default: 0] += 1 }
@@ -173,7 +192,9 @@ private struct EmotionCheckIn: View {
                             checkins.append(["ts": NativeTraining.now, "day": BodyDate.today,
                                              "corner": corner.n, "word": word, "stress": stress, "drive": drive])
                             root["checkins"] = checkins
-                        }) { dismiss() }
+                        }) {
+                            if let quest = emotionQuest() { addedQuest = quest } else { dismiss() }
+                        }
                     } label: {
                         Text("Save check-in").frame(maxWidth: .infinity)
                     }.buttonStyle(PrometheusPill()).disabled(word == nil).opacity(word == nil ? 0.5 : 1)
