@@ -288,7 +288,7 @@ struct NativeFoodView: View {
                 Circle().trim(from: 0, to: target > 0 ? min(1, max(0, value / target)) : 0)
                     .stroke(value > target ? Palette.ember : .white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(-90)).padding(2)
-                Text(value.formatted(.number.precision(.fractionLength(0))) + "g").font(.prometheusCaption.bold())
+                Text(value.formatted(.number.precision(.fractionLength(0))) + "g").font(.prometheusCaptionBold)
             }.frame(width: 50, height: 50)
             Text(name.uppercased()).font(.prometheusLabel)
             if editingTargets {
@@ -321,7 +321,7 @@ struct NativeFoodView: View {
                     .labelStyle(.iconOnly).frame(width: 44, height: 44).accessibilityLabel("Scan barcode")
             }.padding(.horizontal, 12).background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 14))
             Button("Quick add calories") { quickAdd = true }
-                .buttonStyle(.plain).font(.prometheusSmall.bold()).foregroundStyle(Palette.stone)
+                .buttonStyle(.plain).font(.prometheusSmallBold).foregroundStyle(Palette.stone)
             if let message { Text(message).font(.prometheusSmall).foregroundStyle(Palette.stone) }
             if loading { ProgressView("Searching foods") }
             if !recent.isEmpty {

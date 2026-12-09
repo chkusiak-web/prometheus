@@ -162,7 +162,7 @@ struct NativeWorkoutView: View {
                 Divider().overlay(Palette.stone)
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(lift.name).font(.prometheusBody.weight(.semibold))
+                        Text(lift.name).font(.prometheusBodySemibold)
                         Text("\(lift.count) × \(lift.minimum)–\(lift.maximum) \(lift.timed ? "sec" : "reps")\(lift.perSide ? " per side" : "")")
                             .font(.prometheusBody).foregroundStyle(Palette.muted)
                     }
@@ -177,7 +177,7 @@ struct NativeWorkoutView: View {
                 adding = true
             } label: {
                 HStack {
-                    Text("Add exercise").font(.prometheusBody.weight(.semibold))
+                    Text("Add exercise").font(.prometheusBodySemibold)
                     Spacer()
                     Image(systemName: "plus").frame(width: 34, height: 34)
                         .overlay(Circle().strokeBorder(Palette.ink, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
@@ -288,7 +288,7 @@ struct NativeWorkoutView: View {
                         }
                         Spacer()
                         Button("Add", systemImage: "plus") { swapSearch = ""; adding = true }
-                    }.font(.prometheusSmall.bold()).buttonStyle(.plain).padding(.vertical, 8)
+                    }.font(.prometheusSmallBold).buttonStyle(.plain).padding(.vertical, 8)
                 }
             }.scrollIndicators(.hidden)
             Button {
@@ -336,7 +336,7 @@ struct NativeWorkoutView: View {
                                     .accessibilityElement().accessibilityLabel("Rest, \(left) seconds remaining")
                                 if let upcoming {
                                     Text("Next · " + (kind.weighted ? "\(upcoming.w.formatted()) × \(upcoming.r)" : "\(upcoming.r) \(kind.unit)"))
-                                        .font(.prometheusSmall.bold()).foregroundStyle(Palette.stone)
+                                        .font(.prometheusSmallBold).foregroundStyle(Palette.stone)
                                 }
                                 Spacer()
                                 PPrimaryButton(title: "Skip", fill: .white, ink: Palette.ink) {
@@ -349,7 +349,7 @@ struct NativeWorkoutView: View {
                                     next.restUntil = (next.restUntil ?? NativeTraining.now) + 15_000
                                     persist(next)
                                 } label: {
-                                    Text("+15s").font(.prometheusSmall.bold()).underline().frame(minWidth: 64, minHeight: 36)
+                                    Text("+15s").font(.prometheusSmallBold).underline().frame(minWidth: 64, minHeight: 36)
                                 }.buttonStyle(.plain).accessibilityLabel("Add 15 seconds")
                             }.padding(.horizontal, 16).padding(.bottom, 8)
                         }.foregroundStyle(.white)
@@ -403,9 +403,9 @@ struct NativeWorkoutView: View {
                 Divider().overlay(Palette.charcoal)
                 ForEach(records, id: \.0) { record in
                     HStack {
-                        Text(record.0).font(.prometheusSmall.bold())
+                        Text(record.0).font(.prometheusSmallBold)
                         Spacer()
-                        Text("\(record.1.formatted()) · PR").font(.prometheusSmall.bold()).foregroundStyle(Color(hex: "#FFB000"))
+                        Text("\(record.1.formatted()) · PR").font(.prometheusSmallBold).foregroundStyle(Color(hex: "#FFB000"))
                     }
                 }
             }

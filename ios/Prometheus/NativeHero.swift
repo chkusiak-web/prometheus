@@ -111,7 +111,7 @@ struct NativeHeroView: View {
             Button { edit(nil) } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("New goal").font(.prometheusSmall.bold())
+                        Text("New goal").font(.prometheusSmallBold)
                         Text("Name, length, how often").font(.prometheusCaption).foregroundStyle(Palette.muted)
                     }
                     Spacer()
@@ -301,7 +301,7 @@ private struct GoalEditor: View {
             HStack(spacing: 6) {
                 ForEach(["mind", "body", "soul"], id: \.self) { option in
                     Button { pillar = option } label: {
-                        Text(option.capitalized).font(.prometheusSmall.bold())
+                        Text(option.capitalized).font(.prometheusSmallBold)
                             .foregroundStyle(pillar == option ? (option == "soul" ? Palette.ink : .white) : Palette.ink)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(pillar == option ? Palette.pillar(option) : Palette.bone, in: RoundedRectangle(cornerRadius: 10))
@@ -318,7 +318,7 @@ private struct GoalEditor: View {
                         root["goals"] = entries
                     }) { done() }
                 }
-                .font(.prometheusSmall.bold()).foregroundStyle(Palette.ember)
+                .font(.prometheusSmallBold).foregroundStyle(Palette.ember)
                 .frame(maxWidth: .infinity, minHeight: 44)
             }
         } footer: {
