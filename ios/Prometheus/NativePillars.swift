@@ -383,32 +383,48 @@ struct CloseDayView: View {
     @State private var carry = false
     @State private var stage = 1
     @State private var reflection = ""
-    @State private var planningTomorrow = false
+    @State private var placed: [[String: Any]] = []
+    @State private var skipped: Set<Int> = []
+    @State private var quest: (name: String, trait: String)?
+    @State private var ownQuest = false
+    @State private var ownQuestName = ""
 
     private var tomorrow: String { BodyDate.add(BodyDate.today, days: 1) }
     private var onTriangle: Bool { triangleOnly || stage == 2 }
-    private var fill: Color { onTriangle ? Palette.ink : stage == 1 ? Color(hex: "#2F5BEA") : Palette.bone }
-    private var ink: Color { stage == 3 && !triangleOnly ? Palette.ink : .white }
+    private var fill: Color { stage == 1 && !triangleOnly ? Color(hex: "#2F5BEA") : Palette.ink }
+    private let ink: Color = .white
     private let traitsInOrder = ["Order", "Purpose", "Blessing others", "Discipline", "Courage", "Decisive action",
                                  "Learning", "Self-awareness", "Mastery", "Connection", "Presence", "Creativity"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(triangleOnly ? "SOUL CHECK-IN" : "CLOSE THE DAY · \(stage) OF 3").font(.prometheusLabel)
-                Spacer()
-                Button("Close", systemImage: "xmark") { dismiss() }
-                    .labelStyle(.iconOnly).frame(width: 44, height: 44).buttonStyle(.plain)
+            if stage <= 2 || triangleOnly {
+                HStack {
+                    Text(triangleOnly ? "SOUL CHECK-IN" : "CLOSE THE DAY · \(stage) OF 3").font(.prometheusLabel)
+                    Spacer()
+                    PCloseButton(ink: .white) { dismiss() }
+                }
             }
             if onTriangle { triangle }
             else if stage == 1 { evening }
-            else { tomorrowPlan }
+            else if stage == 3 { tomorrowPlan }
+            else if stage == 4 { questPick }
+            else if stage == 5 { review }
+            else { sleepWell }
         }
         .padding(16).foregroundStyle(ink).tint(ink)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(fill.ignoresSafeArea())
         .preferredColorScheme(ink == .white ? .dark : .light)
-        .sheet(isPresented: $planningTomorrow) { AgendaEdit(log: log, source: tomorrow) }
+        .animation(.smooth(duration: 0.25), value: stage)
+        .alert("Your own quest", isPresented: $ownQuest) {
+            TextField("Quest", text: $ownQuestName)
+            Button("Cancel", role: .cancel) {}
+            Button("Add") {
+                let name = ownQuestName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { quest = (name, questTraits.first ?? "Courage"); stage = 5 }
+            }
+        }
         .onAppear {
             let day = log.dayMap[BodyDate.today]
             rating = min(5, max(1, day?["rating"] as? Int ?? 3))
@@ -474,20 +490,245 @@ struct CloseDayView: View {
         }
     }
 
+    // MARK: Night plan (step 3)
+
+    private static let firstHour = 7, lastHour = 22, hourHeight: CGFloat = 52
+    private var tomorrowWeek: String { BodyDate.week(tomorrow)[0] }
+    private var focus: [String: [String]] {
+        (log.root["weekFocus"] as? [String: [String: [String]]])?[tomorrowWeek] ?? [:]
+    }
+    private var heroName: String? {
+        let name = ((log.root["hero"] as? [String: [String: Any]])?[tomorrowWeek]?["name"] as? String) ?? ""
+        return name.isEmpty ? nil : name
+    }
+    private var unfinished: Int { log.blocks(BodyDate.today).filter { $0["done"] as? Bool != true }.count }
+    private var existing: [[String: Any]] {
+        log.blocks(tomorrow).filter { $0["start"] is Int }
+    }
+    private func span(_ block: [String: Any]) -> Range<Int> {
+        let start = block["start"] as? Int ?? 0
+        return start ..< start + min(360, max(15, block["len"] as? Int ?? 30))
+    }
+    private var busy: [Range<Int>] { (existing + placed).map(span) }
+    /// Next free 30-minute slot, the one a tapped pill drops into.
+    private var cursor: Int? {
+        stride(from: Self.firstHour * 60, through: Self.lastHour * 60 - 30, by: 30).first { start in
+            !skipped.contains(start) && !busy.contains { $0.overlaps(start ..< start + 30) }
+        }
+    }
+    private var pills: [(name: String, pillar: String, hero: Bool)] {
+        var out: [(String, String, Bool)] = []
+        if let heroName { out.append((heroName, "todo", true)) }
+        for pillar in ["mind", "body"] { for area in focus[pillar] ?? [] { out.append((area, pillar, false)) } }
+        let used = Set(placed.compactMap { $0["name"] as? String })
+        return out.filter { !used.contains($0.0) }
+    }
+
+    private func nightHeader(_ title: String, back: Int?, action: String?, run: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            if let back {
+                Button { stage = back } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold))
+                        .frame(width: 32, height: 32).background(.white.opacity(0.1), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Back")
+            }
+            Text(title.uppercased()).font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if let action {
+                Button(action: run) {
+                    Text(action).font(.system(size: 13, weight: .bold))
+                        .padding(.horizontal, 12).frame(minHeight: 30)
+                        .background(.white.opacity(0.1), in: Capsule())
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func timeline(editable: Bool) -> some View {
+        let h = Self.hourHeight, top = Self.firstHour * 60
+        let y = { (minute: Int) -> CGFloat in CGFloat(minute - top) / 60 * h }
+        let hours = Array(Self.firstHour...Self.lastHour)
+        return ScrollView {
+            ZStack(alignment: .topLeading) {
+                ForEach(hours, id: \.self) { hour in
+                    HStack(alignment: .top, spacing: 6) {
+                        Text(TodayFormat.hour(hour)).font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(TodayPalette.pastText).frame(width: 26, alignment: .leading)
+                        Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.top, 6)
+                    }.offset(y: y(hour * 60))
+                }
+                Group {
+                    if editable {
+                        ForEach(freeGaps, id: \.lowerBound) { gap in
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(.white.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                .frame(height: y(gap.upperBound) - y(gap.lowerBound) - 4).offset(y: y(gap.lowerBound) + 2)
+                        }
+                        if let cursor {
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(.white, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+                                .frame(height: y(cursor + 30) - y(cursor) - 4).offset(y: y(cursor) + 2)
+                                .accessibilityLabel("Next slot \(TodayFormat.time(cursor))")
+                        }
+                    }
+                    ForEach(Array(existing.enumerated()), id: \.offset) { _, block in
+                        let r = span(block)
+                        Text(block["name"] as? String ?? "Block").font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(TodayPalette.pastText)
+                            .padding(8).frame(maxWidth: .infinity, alignment: .topLeading)
+                            .frame(height: max(22, y(r.upperBound) - y(r.lowerBound) - 4), alignment: .topLeading)
+                            .background(TodayPalette.pastFill, in: RoundedRectangle(cornerRadius: 8))
+                            .offset(y: y(r.lowerBound) + 2)
+                    }
+                    ForEach(Array(placed.enumerated()), id: \.offset) { index, block in
+                        let r = span(block)
+                        HStack(alignment: .top) {
+                            Text(block["name"] as? String ?? "").font(.system(size: 12, weight: .bold))
+                            Spacer()
+                            Text("\(r.count)m").font(.system(size: 11, weight: .semibold)).opacity(0.8)
+                            if editable {
+                                Button { placed.remove(at: index) } label: {
+                                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                                        .frame(width: 18, height: 18).background(.black.opacity(0.2), in: Circle())
+                                }.buttonStyle(.plain).accessibilityLabel("Remove \(block["name"] as? String ?? "")")
+                            }
+                        }
+                        .foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 6)
+                        .frame(height: y(r.upperBound) - y(r.lowerBound) - 4, alignment: .top)
+                        .background(TodayPalette.green, in: RoundedRectangle(cornerRadius: 8))
+                        .offset(y: y(r.lowerBound) + 2)
+                    }
+                }.padding(.leading, 32)
+            }
+            .frame(height: y(Self.lastHour * 60) + 20, alignment: .top)
+            .padding(10)
+        }
+        .scrollIndicators(.hidden)
+        .background(Color(hex: "#202024"), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var freeGaps: [Range<Int>] {
+        var gaps: [Range<Int>] = []
+        var at = Self.firstHour * 60
+        for r in busy.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if r.lowerBound - at >= 30 { gaps.append(at ..< r.lowerBound) }
+            at = max(at, r.upperBound)
+        }
+        if Self.lastHour * 60 - at >= 30 { gaps.append(at ..< Self.lastHour * 60) }
+        return gaps
+    }
+
     private var tomorrowPlan: some View {
-        Group {
-            Text("PLAN TOMORROW").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
-            Toggle("Move unfinished blocks to tomorrow", isOn: $carry)
-                .font(.prometheusBody).tint(Palette.ember).prometheusCard()
-            Button("Add a block", systemImage: "plus") { planningTomorrow = true }
-                .buttonStyle(PrometheusTile())
-            ForEach(Array(log.blocks(tomorrow).enumerated()), id: \.offset) { _, block in
-                Text(block["name"] as? String ?? "Block").font(.prometheusBody).prometheusCard()
+        VStack(alignment: .leading, spacing: 12) {
+            nightHeader("Tomorrow", back: 2, action: "Done ›") { stage = 4 }
+            timeline(editable: true)
+            Text("HERO + GOALS FIRST").font(.prometheusLabel).tracking(0.9).foregroundStyle(TodayPalette.green)
+            PFlow(spacing: 8) {
+                ForEach(pills, id: \.name) { pill in
+                    PPill(title: pill.name, on: true, color: TodayPalette.green) {
+                        guard let start = cursor else { return }
+                        var block: [String: Any] = ["id": UUID().uuidString, "name": pill.name, "pillar": pill.pillar,
+                                                    "start": start, "len": 30, "done": false]
+                        if pill.hero { block["hero"] = true }
+                        placed.append(block)
+                    }.disabled(cursor == nil)
+                }
+                if unfinished > 0 {
+                    Button { carry.toggle() } label: {
+                        Text(carry ? "✓ Carry \(unfinished) unfinished" : "Carry \(unfinished) unfinished")
+                            .font(.system(size: 13, weight: .bold)).padding(.horizontal, 12).frame(minHeight: 32)
+                            .background(carry ? .white.opacity(0.18) : .clear, in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                    }.buttonStyle(.plain).accessibilityAddTraits(carry ? .isSelected : [])
+                }
+                Button { if let cursor { skipped.insert(cursor) } } label: {
+                    Text("Leave open").font(.system(size: 13, weight: .bold)).padding(.horizontal, 12).frame(minHeight: 32)
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                }.buttonStyle(.plain).disabled(cursor == nil)
+            }
+            if pills.isEmpty && heroName == nil && focus.isEmpty {
+                Text("Pick this week’s focus with + Week to get goal pills here.")
+                    .font(.system(size: 13)).foregroundStyle(TodayPalette.pastText)
+            }
+        }
+    }
+
+    private var questTraits: [String] {
+        let picked = focus["soul"] ?? []
+        return picked.isEmpty ? ["Courage"] : picked
+    }
+
+    private var questOptions: [(name: String, trait: String)] {
+        var out: [(String, String)] = []
+        let traits = questTraits
+        for i in 0..<8 where out.count < 3 {
+            let trait = traits[i % traits.count]
+            let list = (HabitCatalog.current?.quests[trait] ?? []).compactMap { $0.count == 2 ? $0[1] : $0.first }
+            guard !list.isEmpty else { continue }
+            let name = list[(i / traits.count) % list.count]
+            if !out.contains(where: { $0.0 == name }) { out.append((name, trait)) }
+        }
+        return out
+    }
+
+    private var questPick: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            nightHeader("", back: 3, action: nil) {}
+            Text("QUEST").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+            Text("One soul quest for tomorrow.").font(.prometheusBody).foregroundStyle(TodayPalette.pastText)
+            ForEach(questOptions, id: \.name) { option in
+                Button { quest = option; stage = 5 } label: {
+                    Text(option.name).font(.system(size: 15, weight: .bold)).multilineTextAlignment(.leading)
+                        .foregroundStyle(Palette.ink).padding(.horizontal, 16).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .background(Palette.pillar("soul"), in: RoundedRectangle(cornerRadius: 14))
+                }.buttonStyle(.plain).accessibilityHint(option.trait)
+            }
+            HStack(spacing: 8) {
+                Button { ownQuestName = ""; ownQuest = true } label: {
+                    Image(systemName: "plus").font(.system(size: 16, weight: .bold)).foregroundStyle(Palette.ink)
+                        .frame(width: 48, height: 48).background(.white, in: RoundedRectangle(cornerRadius: 12))
+                }.buttonStyle(.plain).accessibilityLabel("Your own quest")
+                Button { quest = nil; stage = 5 } label: {
+                    Text("No quest").font(.system(size: 14, weight: .bold)).frame(maxWidth: .infinity, minHeight: 48)
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                }.buttonStyle(.plain)
             }
             Spacer(minLength: 0)
-            Button(action: save) { Text("Close day").frame(maxWidth: .infinity) }
-                .buttonStyle(PrometheusPill())
         }
+    }
+
+    private var review: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            nightHeader("Your plan", back: 4, action: "Edit") { stage = 3 }
+            if let quest {
+                Button { stage = 4 } label: {
+                    Text(quest.name).font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.ink)
+                        .multilineTextAlignment(.leading)
+                        .padding(.horizontal, 12).padding(.vertical, 7).frame(minHeight: 32)
+                        .background(Palette.pillar("soul"), in: RoundedRectangle(cornerRadius: 16))
+                }.buttonStyle(.plain)
+            }
+            timeline(editable: false)
+            PPrimaryButton(title: "Lock it in", fill: .white, ink: Palette.ink) { save() }
+        }
+    }
+
+    private var sleepWell: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Spacer()
+            VStack(alignment: .leading, spacing: -16) {
+                Text("SLEEP")
+                Text("WELL.")
+            }
+            .font(.custom("Archivo-PrometheusDisplay", size: 72, relativeTo: .largeTitle))
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+            PPrimaryButton(title: "Go to home", fill: .white, ink: Palette.ink) { dismiss() }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func save() {
@@ -500,19 +741,26 @@ struct CloseDayView: View {
                 day["rating"] = rating
                 day["reflection"] = reflection.trimmingCharacters(in: .whitespacesAndNewlines)
                 day["closedAt"] = NativeTraining.now
+                let blocks = log.blocks(today)
+                let tomorrow = BodyDate.add(today, days: 1)
+                var next = days[tomorrow] ?? [:]
+                var planned = log.blocks(tomorrow) + placed
                 if carry {
-                    let blocks = log.blocks(today)
-                    let tomorrow = BodyDate.add(today, days: 1)
-                    var next = days[tomorrow] ?? [:]
-                    next["blocks"] = (log.blocks(tomorrow) + blocks.filter { $0["done"] as? Bool != true })
-                        .sorted { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
-                    days[tomorrow] = next
+                    planned += blocks.filter { $0["done"] as? Bool != true }
                     day["blocks"] = blocks.filter { $0["done"] as? Bool == true }
                 }
+                if let quest {
+                    planned.append(["id": UUID().uuidString, "name": quest.name, "pillar": "soul",
+                                    "trait": quest.trait, "len": 15, "done": false])
+                }
+                next["blocks"] = planned.sorted { ($0["start"] as? Int ?? Int.max) < ($1["start"] as? Int ?? Int.max) }
+                days[tomorrow] = next
             }
             days[today] = day
             root["days"] = days
-        }) { dismiss() }
+        }) {
+            if triangleOnly { dismiss() } else { stage = 6 }
+        }
     }
 }
 

@@ -71,7 +71,7 @@ extension Font {
     }
 }
 
-private enum TodayPalette {
+enum TodayPalette {
     static let green = Color(hex: "#13A06F")
     static let rule = Color(hex: "#ECE8E1")
     static let futureStroke = Color(hex: "#34343B")
