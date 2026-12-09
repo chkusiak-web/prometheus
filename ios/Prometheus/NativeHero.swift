@@ -21,8 +21,26 @@ struct NativeHeroView: View {
     private var dates: [String] { BodyDate.week(BodyDate.today) }
     private var monday: String { dates[0] }
     private var quests: [String: [String: Any]] { log.root["hero"] as? [String: [String: Any]] ?? [:] }
+    /// This week's Hero Quest; a new week gets a fresh one, rotating through the list (as on the web).
     private var quest: [String: Any] {
-        quests[monday] ?? ["name": "", "spoil": "", "done": Array(repeating: false, count: 7), "swaps": 0]
+        if let saved = quests[monday] { return saved }
+        let n = quests.count
+        return ["name": TodayFormat.heroQuests[n % TodayFormat.heroQuests.count],
+                "spoil": TodayFormat.heroSpoils[n % TodayFormat.heroSpoils.count],
+                "done": Array(repeating: false, count: 7), "swaps": 0]
+    }
+    /// The week counts as started once its quest is saved. Then 1 free swap, no more.
+    private var questStarted: Bool { quests[monday] != nil }
+    private var canSwap: Bool { !questStarted || (quest["swaps"] as? Int ?? 0) < 1 }
+
+    private func pickQuest(_ name: String) {
+        let current = quest["name"] as? String ?? ""
+        let started = questStarted
+        updateQuest { q in
+            if started && name != current { q["swaps"] = (q["swaps"] as? Int ?? 0) + 1 }
+            q["name"] = name
+        }
+        questName = name
     }
     private var goals: [[String: Any]] { log.root["goals"] as? [[String: Any]] ?? [] }
 
@@ -60,8 +78,25 @@ struct NativeHeroView: View {
         return PSheet(kicker: "This week", title: "Hero quest") {
             Text("One hard thing, every day this week. Win all seven to earn the spoil.")
                 .font(.prometheusSmall).foregroundStyle(Palette.muted)
-            PField(label: "Quest", text: $questName, prompt: TodayFormat.heroQuests[0])
-            PField(label: "Spoil", text: $reward, prompt: TodayFormat.heroSpoils[0])
+            Text((quest["name"] as? String ?? "").uppercased()).font(.prometheusHeading)
+            PSectionLabel(text: "Spoil")
+            PFlow(spacing: 6) {
+                ForEach(Array(Set([quest["spoil"] as? String ?? ""] + TodayFormat.heroSpoils)).filter { !$0.isEmpty }.sorted(), id: \.self) { spoil in
+                    PPill(title: spoil, on: (quest["spoil"] as? String) == spoil, color: Palette.ember) {
+                        updateQuest { $0["spoil"] = spoil }
+                        reward = spoil
+                    }
+                }
+            }
+            PSectionLabel(text: canSwap ? (questStarted ? "1 free swap left" : "Pick this week") : "Swap used this week")
+            if canSwap {
+                ForEach(TodayFormat.heroQuests.filter { $0 != quest["name"] as? String }, id: \.self) { option in
+                    PRow(title: option, divided: true) {
+                        PRoundAction(label: "Pick \(option)", systemImage: "chevron.right") { pickQuest(option) }
+                    }
+                }
+                PField(label: "Your own", text: $questName, prompt: "Type your own quest")
+            }
             PSectionLabel(text: "Days", trailing: "\(saved.prefix(7).filter { $0 }.count) of 7")
             HStack(spacing: 5) {
                 ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { index, letter in
@@ -84,13 +119,15 @@ struct NativeHeroView: View {
                 }
             }
         } footer: {
-            PPrimaryButton(title: "Save quest", enabled: !questName.trimmingCharacters(in: .whitespaces).isEmpty) {
-                updateQuest { q in q["name"] = questName; q["spoil"] = reward }
+            PPrimaryButton(title: "Done") {
+                let own = questName.trimmingCharacters(in: .whitespaces)
+                if canSwap, !own.isEmpty, own != quest["name"] as? String { pickQuest(own) }
+                else if !questStarted { updateQuest { _ in } }
                 panel = nil
             }
         }
         .onAppear {
-            questName = quest["name"] as? String ?? ""
+            questName = ""
             reward = quest["spoil"] as? String ?? ""
         }
     }
