@@ -1,0 +1,69 @@
+{
+ "hits": [
+  {
+   "code": "9310653103609",
+   "brands": [
+    "xx:Chobani"
+   ],
+   "serving_quantity": 160.0,
+   "serving_size": "1 serving (160 g)",
+   "nutriments": {
+    "energy-kcal_100g": 86.042064996,
+    "energy-kj_100g": 360.5,
+    "fat_100g": 4.0,
+    "saturated-fat_100g": 2.6,
+    "carbohydrates_100g": 3.9,
+    "sugars_100g": 2.7,
+    "proteins_100g": 8.6,
+    "salt_100g": 0.08,
+    "sodium_100g": 0.032
+   },
+   "product_name": "Greek Yogurt",
+   "_score": 12.8323
+  },
+  {
+   "code": "0894700010335",
+   "brands": [
+    "xx:Chobani"
+   ],
+   "serving_quantity": 150.0,
+   "serving_size": "1 container (150 g)",
+   "nutriments": {
+    "energy-kcal_100g": 86.6666666666667,
+    "energy-kj_100g": 359.0,
+    "fat_100g": 1.66666666666667,
+    "saturated-fat_100g": 1.0,
+    "carbohydrates_100g": 10.0,
+    "sugars_100g": 9.33333333333333,
+    "proteins_100g": 7.33333333333333,
+    "fiber_100g": 0.333333333333333,
+    "salt_100g": 0.1,
+    "sodium_100g": 0.04
+   },
+   "product_name": "Greek Yogurt Mango on the Bottom",
+   "_score": 12.472162
+  },
+  {
+   "code": "20577414",
+   "brands": [
+    "xx:milbona"
+   ],
+   "serving_quantity": 125.0,
+   "serving_size": "0.25 pot (125 g)",
+   "nutriments": {
+    "energy-kcal_100g": 132.0,
+    "energy-kj_100g": 548.5,
+    "fat_100g": 10.0,
+    "saturated-fat_100g": 7.0,
+    "carbohydrates_100g": 4.5,
+    "sugars_100g": 4.0,
+    "proteins_100g": 6.0,
+    "fiber_100g": 0.0,
+    "salt_100g": 0.1475,
+    "sodium_100g": 0.059
+   },
+   "product_name": "Greek Natural Yogurt 10% Fat",
+   "_score": 12.472162
+  }
+ ]
+}

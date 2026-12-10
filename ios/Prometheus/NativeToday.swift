@@ -92,6 +92,7 @@ enum TodayPalette {
 struct NativeTodayView: View {
     let log: NativeLog
     @State private var adding = false
+    @State private var eating = false
     @State private var planningWeek = false
     @State private var editing: AgendaBlock?
     @State private var acting: AgendaBlock?
@@ -150,6 +151,7 @@ struct NativeTodayView: View {
         .frame(maxWidth: 520, maxHeight: .infinity, alignment: .top)
         .frame(maxWidth: .infinity)
         .sheet(isPresented: $adding) { AgendaEdit(log: log, source: today) }
+        .fullScreenCover(isPresented: $eating) { NavigationStack { NativeFoodView(log: log, startSearching: true, backTitle: "Today") } }
         .sheet(isPresented: $planningWeek) { WeekFocusView(log: log) }
         .sheet(item: $editing) { AgendaEdit(log: log, block: $0, source: today) }
         .onChange(of: acting == nil) { _, closed in
@@ -396,6 +398,12 @@ struct NativeTodayView: View {
             HStack {
                 Text("TODAY").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.muted)
                 Spacer()
+                // Log food straight from Today; it opens the food search for the current meal.
+                Button { eating = true } label: {
+                    Label("Food", systemImage: "fork.knife").font(.system(size: 14, weight: .bold))
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(Palette.stone.opacity(0.6), in: Capsule()).foregroundStyle(Palette.ink)
+                }.buttonStyle(.plain).frame(minHeight: 44).contentShape(Rectangle()).accessibilityLabel("Log food")
                 Button { adding = true } label: {
                     Text("+ Today").font(.system(size: 14, weight: .bold))
                         .padding(.horizontal, 16).padding(.vertical, 8)
