@@ -481,9 +481,9 @@ struct NativeFoodView: View {
 }
 
 extension Sequence where Element == CatalogFood {
-    /// Search order. For now: shortest names first (ranking improves in a later change).
+    /// Search order: whole foods first (see FoodRank).
     fileprivate func sortedForSearch(_ terms: [String]) -> [CatalogFood] {
-        sorted { $0.name.count < $1.name.count }
+        FoodRank.sorted(Array(self), terms: terms, name: \.name, kcal: \.kcal)
     }
 }
 
