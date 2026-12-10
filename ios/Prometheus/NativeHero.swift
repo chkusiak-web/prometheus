@@ -258,7 +258,7 @@ struct NativeHeroView: View {
             }
             .frame(width: space.size.width, height: space.size.height, alignment: .bottom)
         }
-        .frame(minHeight: 220)
+        .frame(minHeight: 120)
         .accessibilityHidden(true)
     }
 
