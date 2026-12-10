@@ -229,16 +229,17 @@ struct NativeFoodView: View {
         }
         let average = trackedCalories.isEmpty ? 0 : trackedCalories.reduce(0, +) / trackedCalories.count
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .bottom) {
-                Text("FOOD").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
-                Spacer()
-                VStack(alignment: .trailing, spacing: 3) {
+            VStack(alignment: .trailing, spacing: 3) {
+                // Title and the kcal number share one baseline.
+                HStack(alignment: .firstTextBaseline) {
+                    Text("FOOD").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+                    Spacer()
                     Text(abs(remaining).formatted())
                         .font(.prometheusStat(52)).monospacedDigit()
                         .foregroundStyle(remaining < 0 ? Palette.ember : .white)
-                    Text("kcal \(remaining < 0 ? "over" : "left") · \(log.foodTarget.formatted()) target")
-                        .font(.prometheusCaption).foregroundStyle(Palette.stone)
                 }
+                Text("kcal \(remaining < 0 ? "over" : "left") · \(log.foodTarget.formatted()) target")
+                    .font(.prometheusCaption).foregroundStyle(Palette.stone)
             }
             HStack(spacing: 8) {
                 macro("Protein", key: "p", kcalPerGram: 4)
