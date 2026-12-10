@@ -209,11 +209,9 @@ struct NativeHeroView: View {
                     }.padding(.top, 5)
                     Spacer()
                 }
-                Spacer(minLength: Spacing.text)
-                flame(overall)
-                Spacer(minLength: Spacing.text)
+                flame(overall).padding(.vertical, Spacing.text)
             }
-            .bleedCard(reserved: 250)
+            .bleedCard()
             .foregroundStyle(.white)
         }
     }
@@ -239,7 +237,7 @@ struct NativeHeroView: View {
                     .background(.white, in: Capsule())
                     .padding(9)
             }
-            .frame(height: 80)
+            .frame(height: 104)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .animation(.easeOut(duration: 0.5), value: value)
         }
@@ -247,17 +245,20 @@ struct NativeHeroView: View {
         .accessibilityLabel("\(name), \(badge)")
     }
 
+    /// Fills the space left in the Overall card (it stops above the tab bar); a fuller week, a taller flame.
     private func flame(_ overall: Double) -> some View {
-        let width = 150 + 90 * overall
-        let height = width * 528 / 432
-        return TimelineView(.animation(minimumInterval: 0.1, paused: reduceMotion)) { tick in
-            let index = reduceMotion ? 0 : Int(tick.date.timeIntervalSince1970 * 10) % 9
-            Image("Flame").resizable().frame(width: width * 9, height: height)
-                .offset(x: -CGFloat(index) * width)
-                .frame(width: width, height: height, alignment: .leading).clipped()
+        GeometryReader { space in
+            let height = min(space.size.height, 420) * (0.75 + 0.25 * min(1, max(0, overall)))
+            let width = height * 432 / 528
+            TimelineView(.animation(minimumInterval: 0.1, paused: reduceMotion)) { tick in
+                let index = reduceMotion ? 0 : Int(tick.date.timeIntervalSince1970 * 10) % 9
+                Image("Flame").resizable().frame(width: width * 9, height: height)
+                    .offset(x: -CGFloat(index) * width)
+                    .frame(width: width, height: height, alignment: .leading).clipped()
+            }
+            .frame(width: space.size.width, height: space.size.height, alignment: .bottom)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 290, alignment: .bottom)
+        .frame(minHeight: 220)
         .accessibilityHidden(true)
     }
 
