@@ -1,152 +1,6 @@
 import SwiftUI
 import VisionKit
 
-/// A food per 100 g (or 100 mL), as the catalog stores it. Custom foods carry their own id in `custom`.
-struct CatalogFood: Decodable, Identifiable {
-    let name: String
-    let kcal: Double
-    let protein: Double
-    let carbs: Double
-    let fat: Double
-    let label: String
-    let grams: Double
-    let milliliters: Double?
-    var custom: String? = nil
-    /// A custom food saved without a weight can only be portioned in servings.
-    var servingsOnly = false
-
-    var id: String { custom ?? "\(name)|\(label)|\(kcal)" }
-    var serving: Double { milliliters ?? (grams > 0 ? grams : 100) }
-
-    init(name: String, kcal: Double, protein: Double, carbs: Double, fat: Double, label: String, grams: Double,
-         milliliters: Double? = nil, custom: String? = nil) {
-        self.name = name; self.kcal = kcal; self.protein = protein; self.carbs = carbs; self.fat = fat
-        self.label = label; self.grams = grams; self.milliliters = milliliters; self.custom = custom
-    }
-
-    init(from decoder: Decoder) throws {
-        var row = try decoder.unkeyedContainer()
-        name = try row.decode(String.self)
-        kcal = try row.decode(Double.self)
-        protein = try row.decode(Double.self)
-        carbs = try row.decode(Double.self)
-        fat = try row.decode(Double.self)
-        label = try row.decode(String.self)
-        grams = try row.decode(Double.self)
-        milliliters = row.isAtEnd ? nil : try row.decodeIfPresent(Double.self)
-    }
-
-    /// Calories for one serving, as shown on a search result.
-    var servingKcal: Int { Int((kcal * serving / 100).rounded()) }
-    var summary: String {
-        let size = label.isEmpty || label.caseInsensitiveCompare("none") == .orderedSame ? "\(serving.formatted(.number.precision(.fractionLength(0...1)))) \(milliliters == nil ? "g" : "mL")" : label
-        return "\(servingKcal) kcal · \(size)"
-    }
-
-    var units: [(String, Double)] {
-        var result: [(String, Double)] = [("Servings", serving)]
-        if servingsOnly { return result }
-        if let cups = label.range(of: #"^\d+(\.\d+)?(?= cups?\b)"#, options: [.regularExpression, .caseInsensitive]),
-           let amount = Double(label[cups]), amount > 0 {
-            result.append(("Cups", serving / amount))
-        }
-        result.append(milliliters != nil ? ("mL", 1) : ("Grams", 1))
-        return result
-    }
-}
-
-enum Catalog {
-    static let base = URL(string: "https://chkusiak-web.github.io/prometheus/")!
-
-    /// Fetches a catalog file and keeps a copy on disk, so food search still works offline.
-    static func fetch<Value: Decodable>(_ path: String, type: Value.Type) async throws -> Value? {
-        let cached = cacheURL(path)
-        do {
-            let (data, response) = try await URLSession.shared.data(from: base.appendingPathComponent(path))
-            if let status = (response as? HTTPURLResponse)?.statusCode {
-                if status == 404 { return nil }
-                guard status == 200 else { throw URLError(.badServerResponse) }
-            }
-            let value = try JSONDecoder().decode(type, from: data)
-            if let cached {
-                try? FileManager.default.createDirectory(at: cached.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? data.write(to: cached, options: .atomic)
-            }
-            return value
-        } catch {
-            if let cached, let data = try? Data(contentsOf: cached), let value = try? JSONDecoder().decode(type, from: data) {
-                return value
-            }
-            throw error
-        }
-    }
-
-    private static func cacheURL(_ path: String) -> URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("FoodCatalog", isDirectory: true)
-            .appendingPathComponent(path.replacingOccurrences(of: "/", with: "_"))
-    }
-
-    static func terms(_ value: String) -> [String] {
-        value.lowercased().replacingOccurrences(of: #"\boat[-\s]*milk\b"#, with: "oat milk", options: .regularExpression)
-            .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-    }
-
-    static func matches(_ name: String, _ query: [String]) -> Bool {
-        let words = terms(name)
-        return query.allSatisfy { token in words.contains { $0.hasPrefix(token) } }
-    }
-
-    static func barcode(_ text: String) -> String? {
-        guard [8, 12, 13, 14].contains(text.count), text.allSatisfy({ "0123456789".contains($0) })
-        else { return nil }
-        let value = String(text.drop(while: { $0 == "0" }))
-        return value.isEmpty ? nil : value
-    }
-}
-
-/// Loads the food catalog once per app run and searches it off the main thread.
-private actor FoodStore {
-    static let shared = FoodStore()
-    private struct Entry { let food: CatalogFood; let words: [String] }
-    private var basics: [Entry]?
-    private var loading: Task<[Entry], Error>?
-    private var products: [String: [CatalogFood]] = [:]
-
-    /// Starts (or joins) the one-time load and word index of the basic foods.
-    func prepare() async throws {
-        if basics != nil { return }
-        let task = loading ?? Task {
-            async let legacy = Catalog.fetch("foods.json", type: [CatalogFood].self)
-            async let survey = Catalog.fetch("catalog/survey.json", type: [CatalogFood].self)
-            let foods = try await (legacy ?? []) + (survey ?? [])
-            return foods.map { Entry(food: $0, words: Catalog.terms($0.name)) }
-        }
-        loading = task
-        do { basics = try await task.value } catch { loading = nil; throw error }
-    }
-
-    func basicMatches(_ terms: [String]) async -> [CatalogFood] {
-        guard !terms.isEmpty, let basics else { return [] }
-        return basics.lazy
-            .filter { entry in terms.allSatisfy { token in entry.words.contains { $0.hasPrefix(token) } } }
-            .map(\.food)
-            .sortedForSearch(terms)
-    }
-
-    /// Branded foods for a three-letter prefix, fetched once each.
-    func productMatches(_ terms: [String], anchor: String) async throws -> [CatalogFood] {
-        let key = String(anchor.prefix(3))
-        let items: [CatalogFood]
-        if let cached = products[key] { items = cached }
-        else {
-            items = try await Catalog.fetch("catalog/search/\(key).json", type: [CatalogFood].self) ?? []
-            products[key] = items
-        }
-        return Array(items.filter { Catalog.matches($0.name, terms) }.sortedForSearch(terms).prefix(25))
-    }
-}
-
 extension NativeLog {
     /// Removes a logged food and returns it with its position, so it can be put back.
     @discardableResult
@@ -206,6 +60,7 @@ struct NativeFoodView: View {
     @State private var basicResults: [CatalogFood] = []
     @State private var products: [CatalogFood] = []
     @State private var showAll = false
+    @State private var searchingOnline = false
     @State private var scanning = false
     @State private var scannedCode: String?
     @State private var selection: CatalogFood?
@@ -306,12 +161,8 @@ struct NativeFoodView: View {
         .foregroundStyle(.white).tint(.white).environment(\.colorScheme, .dark)
         .toolbar(.hidden, for: .navigationBar)
         .preferredColorScheme(.dark)
-        .task {
-            // Load and index the catalog in the background as soon as the food screen opens.
-            do { try await FoodStore.shared.prepare() }
-            catch where !Task.isCancelled { message = "Food catalog unavailable. Recent foods and Quick Add still work." }
-            catch {}
-        }
+        // Opens the on-device store (first time: staples, then the old log moves in) and keeps custom foods in step.
+        .task(id: customSignature) { await FoodLibrary.prepare(log) }
         .task(id: query) { await search() }
         .sheet(item: $selection, onDismiss: { opening = nil }) { item in
             FoodPortion(food: item, meal: meal, log: log, onAdded: added).onAppear { opening = nil }
@@ -572,23 +423,27 @@ struct NativeFoodView: View {
                         var item = entry
                         item["id"] = UUID().uuidString
                         item["meal"] = meal
-                        if log.addFood(item) { added(item) }
+                        if log.addFood(item) {
+                            added(item)
+                            if let food = FoodDatabase.food(fromLogged: item) { Task.detached { try? await FoodDatabase.shared.remember(food) } }
+                        }
                     } label: {
                         foodRow(entry["name"] as? String ?? "Food", detail: "\(entry["kcal"] as? Int ?? 0) kcal" + (entry["custom"] != nil ? " · Mine" : ""), icon: "plus")
                     }.buttonStyle(.plain)
                 }
             }
             if !basicResults.isEmpty {
-                Text("BASIC FOODS").font(.prometheusLabel).foregroundStyle(Palette.stone)
+                Text("FOODS").font(.prometheusLabel).foregroundStyle(Palette.stone)
                 rows(Array(basicResults.prefix(showAll ? 40 : 4)))
                 if basicResults.count > 4 {
                     Button(showAll ? "Show fewer" : "Show more") { showAll.toggle() }
                 }
             }
             if !products.isEmpty {
-                Text("BRANDED FOODS").font(.prometheusLabel).foregroundStyle(Palette.stone)
+                Text("ONLINE · USDA & OPEN FOOD FACTS").font(.prometheusLabel).foregroundStyle(Palette.stone)
                 rows(products)
             }
+            if searchingOnline { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -614,43 +469,57 @@ struct NativeFoodView: View {
         }.prometheusCard(fill: Palette.charcoal)
     }
 
-    /// Searches once a word is finished (a space) or typing pauses for 400 ms. A newer query cancels this one.
+    /// Changes whenever a custom food is added, edited or deleted, so the store mirrors them.
+    private var customSignature: String {
+        log.customFoods.map { "\($0["id"] as? String ?? "")@\($0["updated"] as? Double ?? 0)" }.joined(separator: ",")
+    }
+
+    /// Searches on-device foods at once, then (once a word is finished or typing pauses for 400 ms) USDA and
+    /// Open Food Facts in parallel, merged below the local results. A newer query cancels this one.
     private func search() async {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let barcode = Catalog.barcode(text)
         let terms = Catalog.terms(text)
-        guard let anchor = terms.max(by: { $0.count < $1.count }), anchor.count >= 3 || barcode != nil else {
-            loading = false; showAll = false; basicResults = []; products = []; message = nil
+        guard let anchor = terms.max(by: { $0.count < $1.count }), anchor.count >= 2 || barcode != nil else {
+            loading = false; searchingOnline = false; showAll = false; basicResults = []; products = []; message = nil
             return
         }
-        if !query.hasSuffix(" ") && barcode == nil {
+        if let barcode {
+            loading = true
+            defer { if !Task.isCancelled { loading = false } }
+            showAll = false; basicResults = []; products = []; message = nil
+            if let local = try? await FoodDatabase.shared.food(barcode: barcode) { products = [local]; selection = local; return }
+            do {
+                let found = try await OnlineFoods.barcode(barcode)
+                try Task.checkCancellation()
+                if let found { products = [found]; selection = found }
+                else { message = "No product found. Try a name search, Create food or Quick Add." }
+            } catch where !Task.isCancelled {
+                message = OnlineFoods.isOffline(error) ? "Offline: barcode lookup needs a connection. Try a name search."
+                                                       : "Barcode lookup unavailable. Try a name search or Quick Add."
+            } catch {}
+            return
+        }
+        // On device: a few milliseconds, every keystroke. Custom foods show under MY FOODS instead.
+        let local = await FoodLibrary.search(terms)
+        guard !Task.isCancelled else { return }
+        showAll = false
+        basicResults = local.filter { $0.custom == nil }
+        products = OnlineFoods.dedupe(products.filter { Catalog.matches($0.name, terms) }, against: local)
+        message = nil
+        guard anchor.count >= 3 else { products = []; return }
+        if !query.hasSuffix(" ") {
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
         }
-        loading = true
-        defer { if !Task.isCancelled { loading = false } }
-        do {
-            if let barcode {
-                let items = try await Catalog.fetch("catalog/barcode/\(barcode.prefix(3)).json", type: [String: CatalogFood].self)
-                try Task.checkCancellation()
-                showAll = false; basicResults = []; message = nil
-                if let item = items?[barcode] {
-                    products = [item]
-                    selection = item
-                } else { products = []; message = "No product found. Try a name search or Quick Add." }
-            } else {
-                try? await FoodStore.shared.prepare()
-                let basics = await FoodStore.shared.basicMatches(terms)
-                try Task.checkCancellation()
-                let branded = try await FoodStore.shared.productMatches(terms, anchor: anchor)
-                try Task.checkCancellation()
-                showAll = false
-                basicResults = basics
-                products = branded
-                message = products.isEmpty && basicResults.isEmpty ? "No matches. Try fewer words or Quick Add." : nil
-            }
-        } catch where !Task.isCancelled {
-            message = "Catalog lookup unavailable. Try again or use Quick Add."
-        } catch {}
+        searchingOnline = true
+        loading = basicResults.isEmpty && products.isEmpty
+        defer { if !Task.isCancelled { searchingOnline = false; loading = false } }
+        let online = await OnlineFoods.search(text)
+        guard !Task.isCancelled else { return }
+        products = Array(OnlineFoods.dedupe(online.foods.sortedForSearch(terms), against: local + myFoods).prefix(25))
+        if online.offline { message = "Offline: showing your foods" }
+        else if online.rateLimited { message = "USDA search is busy. Add your free API key in Settings › Food search." }
+        else if basicResults.isEmpty && products.isEmpty { message = "No matches. Try fewer words, Create food or Quick Add." }
     }
 }
 
@@ -720,7 +589,13 @@ private struct FoodPortion: View {
                     "p": food.protein * amount / 100, "c": food.carbs * amount / 100, "f": food.fat * amount / 100]
                 entry[food.milliliters == nil ? "grams" : "milliliters"] = amount
                 if let custom = food.custom { entry["custom"] = custom }
-                if log.addFood(entry) { onAdded(entry); dismiss() }
+                if !food.origin.isEmpty { entry["origin"] = food.origin }
+                if log.addFood(entry) {
+                    // Logged foods are cached on the device: there offline, and first in search next time.
+                    let logged = food
+                    Task.detached { try? await FoodDatabase.shared.remember(logged) }
+                    onAdded(entry); dismiss()
+                }
             } label: {
                 Text("Add to \(meal)").frame(maxWidth: .infinity)
             }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink)).disabled(!valid).opacity(valid ? 1 : 0.5)

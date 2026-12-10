@@ -39,21 +39,6 @@ extension NativeLog {
     }
 }
 
-extension CatalogFood {
-    /// A custom food in catalog form (per 100 g of its serving), so search, portions and logging treat it like any other.
-    init?(custom food: [String: Any]) {
-        guard let id = food["id"] as? String, let name = food["name"] as? String,
-              let kcal = food["kcal"] as? Double else { return nil }
-        let base = (food["grams"] as? Double).flatMap { $0 > 0 ? $0 : nil } ?? 100
-        let per100 = 100 / base
-        let serving = (food["serving"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "1 serving"
-        self.init(name: name, kcal: kcal * per100, protein: (food["p"] as? Double ?? 0) * per100,
-                  carbs: (food["c"] as? Double ?? 0) * per100, fat: (food["f"] as? Double ?? 0) * per100,
-                  label: serving, grams: base, custom: id)
-        servingsOnly = (food["grams"] as? Double ?? 0) <= 0
-    }
-}
-
 /// Opens Create food: blank, prefilled (from a search, a label, a page), or editing one of "Mine".
 struct FoodDraft: Identifiable {
     let id = UUID()

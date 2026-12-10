@@ -65,6 +65,7 @@ struct NativeHeroView: View {
                     PSheet(kicker: "Hero", title: "Settings") {
                         RemindersSettings(log: log)
                         HealthSettings(log: log)
+                        FoodSettings()
                         StakesSettings(log: log)
                         BackupView(onImport: log.reload)
                     }
