@@ -148,6 +148,7 @@ struct NativeFoodView: View {
     @State private var scanning = false
     @State private var scannedCode: String?
     @State private var selection: CatalogFood?
+    @State private var opening: String?
     @State private var quickAdd = false
     @State private var message: String?
     @State private var loading = false
@@ -239,7 +240,9 @@ struct NativeFoodView: View {
             catch {}
         }
         .task(id: query) { await search() }
-        .sheet(item: $selection) { item in FoodPortion(food: item, meal: meal, log: log) }
+        .sheet(item: $selection, onDismiss: { opening = nil }) { item in
+            FoodPortion(food: item, meal: meal, log: log).onAppear { opening = nil }
+        }
         .sheet(isPresented: $quickAdd) { QuickFood(query: query, meal: meal, log: log) }
         .sheet(isPresented: $scanning, onDismiss: {
             guard let code = scannedCode else { return }
@@ -424,19 +427,23 @@ struct NativeFoodView: View {
 
     private func rows(_ foods: [CatalogFood]) -> some View {
         ForEach(Array(foods.enumerated()), id: \.offset) { _, item in
-            Button { selection = item } label: { foodRow(item.name, detail: item.summary, icon: "chevron.right") }
+            Button { opening = item.id; selection = item } label: {
+                foodRow(item.name, detail: item.summary, icon: "chevron.right", busy: opening == item.id)
+            }
                 .buttonStyle(.plain)
         }
     }
 
-    private func foodRow(_ name: String, detail: String, icon: String) -> some View {
+    private func foodRow(_ name: String, detail: String, icon: String, busy: Bool = false) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.prometheusHeadline)
                 Text(detail).font(.prometheusCaption).foregroundStyle(Palette.stone)
             }
             Spacer()
-            Image(systemName: icon).font(.prometheusCaption).foregroundStyle(Palette.stone)
+            // A spinner stands in for the chevron until the food's detail is on screen.
+            if busy { ProgressView().controlSize(.small).accessibilityLabel("Opening") }
+            else { Image(systemName: icon).font(.prometheusCaption).foregroundStyle(Palette.stone) }
         }.prometheusCard(fill: Palette.charcoal)
     }
 
