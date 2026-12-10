@@ -154,6 +154,7 @@ private struct PrometheusRootView: View {
                     }
                     .buttonStyle(.plain).padding(3).background(Palette.stone.opacity(0.6), in: Capsule())
                     .frame(minHeight: 44)
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge) // it overlays the figure, so it can't grow without limit
                 }
                 .overlay(alignment: .topTrailing) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -161,6 +162,7 @@ private struct PrometheusRootView: View {
                         legend("Sore", symbol: "circle.fill", color: Color(hex: "#A8201A"))
                         legend("Ready", symbol: "circle", color: Palette.muted)
                     }.font(.prometheusLabel).padding(.top, 8)
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
             PPrimaryButton(title: "+ Log") { logging = true }
         }
