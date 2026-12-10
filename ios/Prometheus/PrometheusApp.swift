@@ -133,27 +133,32 @@ private struct PrometheusRootView: View {
         return Group {
             Text("BODY").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
             statsStrip
-            HStack(spacing: 0) {
-                ForEach([false, true], id: \.self) { side in
-                    Button(side ? "Back" : "Front") { back = side }
-                        .font(.prometheusCaptionBold)
-                        .foregroundStyle(back == side ? .white : Palette.muted)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(back == side ? Palette.ink : .clear, in: Capsule())
-                        .accessibilityAddTraits(back == side ? .isSelected : [])
-                }
-            }
-            .buttonStyle(.plain).padding(3).background(Palette.stone.opacity(0.6), in: Capsule())
-            .frame(minHeight: 44)
+            // The figure gets the height; the Front/Back switch and the legend sit in its top corners.
             MuscleFigure(back: back, highlights: highlights)
-                .frame(height: 380)
+                .frame(height: 468)
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel(back ? "Back muscle illustration" : "Front muscle illustration")
-            HStack(spacing: 14) {
-                legend("Today’s plan", symbol: "circle.fill", color: Palette.ember)
-                legend("Sore", symbol: "circle.fill", color: Color(hex: "#A8201A"))
-                legend("Ready", symbol: "circle", color: Palette.muted)
-            }.font(.prometheusLabel).frame(maxWidth: .infinity)
+                .overlay(alignment: .topLeading) {
+                    HStack(spacing: 0) {
+                        ForEach([false, true], id: \.self) { side in
+                            Button(side ? "Back" : "Front") { back = side }
+                                .font(.prometheusCaptionBold)
+                                .foregroundStyle(back == side ? .white : Palette.muted)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(back == side ? Palette.ink : .clear, in: Capsule())
+                                .accessibilityAddTraits(back == side ? .isSelected : [])
+                        }
+                    }
+                    .buttonStyle(.plain).padding(3).background(Palette.stone.opacity(0.6), in: Capsule())
+                    .frame(minHeight: 44)
+                }
+                .overlay(alignment: .topTrailing) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        legend("Today’s plan", symbol: "circle.fill", color: Palette.ember)
+                        legend("Sore", symbol: "circle.fill", color: Color(hex: "#A8201A"))
+                        legend("Ready", symbol: "circle", color: Palette.muted)
+                    }.font(.prometheusLabel).padding(.top, 8)
+                }
             PPrimaryButton(title: "+ Log") { logging = true }
         }
         .sheet(isPresented: $logging, onDismiss: runPendingLog) { logSheet }
