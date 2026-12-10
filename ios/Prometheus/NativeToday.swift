@@ -109,18 +109,19 @@ struct NativeTodayView: View {
     private var closed: Bool { log.dayMap[today]?["closedAt"] != nil }
 
     /// Week spoil: win all 7 days to earn it. Tap to pick the next one on your list.
+    /// Hidden once the week is settled (a day missed or all 7 won).
     private var weekSpoilRow: some View {
         let week = BodyDate.week(today)
         let won = week.filter { $0 <= today && log.dayStatus($0).won }.count
         let lost = week.contains { log.isLost($0) }
         return Group {
-            if let spoil = log.weekSpoil(week[0]) {
+            if !lost, won < 7, let spoil = log.weekSpoil(week[0]) {
                 Button { log.rotateWeekSpoil(week[0]) } label: {
                     HStack(spacing: 6) {
                         Text("WEEK SPOIL").font(.prometheusLabel).foregroundStyle(Palette.muted)
                         Text(spoil).font(.prometheusSmallBold).underline()
                         Spacer()
-                        Text(lost ? "Missed a day" : won == 7 ? "Earned" : "\(won) of 7 won")
+                        Text("\(won) of 7 won")
                             .font(.prometheusCaption).foregroundStyle(Palette.muted)
                     }
                     .padding(.horizontal, 4).frame(minHeight: 32)
