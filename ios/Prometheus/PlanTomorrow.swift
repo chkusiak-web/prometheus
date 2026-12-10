@@ -210,16 +210,21 @@ struct PlanTomorrowView: View {
     }
 
     private var planStage: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.block) {
             header(closing ? "Tomorrow" : "Plan tomorrow", back: closing ? onBack : nil, action: "Next ›") { stage = 1 }
             timeline(editable: true)
-            Text("HERO + GOALS FIRST").font(.prometheusLabel).tracking(0.9).foregroundStyle(TodayPalette.green)
-            PFlow(spacing: 8) {
-                ForEach(pills, id: \.name) { pill in
-                    PPill(title: pill.name, on: true, color: TodayPalette.green) {
-                        place(name: pill.name, pillar: pill.pillar, hero: pill.hero)
-                    }.disabled(cursor == nil)
+            if !pills.isEmpty {
+                Text("HERO + GOALS").font(.prometheusLabel).tracking(0.9).foregroundStyle(TodayPalette.green)
+                PFlow(spacing: 8) {
+                    ForEach(pills, id: \.name) { pill in
+                        PPill(title: pill.name, on: true, color: TodayPalette.green) {
+                            place(name: pill.name, pillar: pill.pillar, hero: pill.hero)
+                        }.disabled(cursor == nil)
+                    }
                 }
+            }
+            Text("OTHER").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.stone)
+            PFlow(spacing: 8) {
                 ForEach(Array(untimed.enumerated()), id: \.offset) { _, block in
                     PPill(title: block["name"] as? String ?? "Block", on: true, color: .white.opacity(0.18)) {
                         guard let start = cursor, let id = PlanMath.id(block) else { return }

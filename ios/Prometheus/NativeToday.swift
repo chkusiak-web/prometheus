@@ -270,7 +270,7 @@ struct NativeTodayView: View {
                 }.frame(width: 20, height: 20)
                 (Text("Hero").bold().foregroundColor(TodayPalette.green) + Text(" · " + name))
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                Text("\(doneDays.filter { $0 }.count) of 7").font(.prometheus(12)).foregroundStyle(TodayPalette.pastText)
+                Text("\(doneDays.filter { $0 }.count) of 7").font(.prometheus(13)).foregroundStyle(.white.opacity(0.7))
             }
             .font(.prometheus(13, .semibold))
             .padding(.horizontal, 10).padding(.vertical, 8)
@@ -319,14 +319,7 @@ struct NativeTodayView: View {
                         FitTitle(text: next["name"] as? String ?? "Block", color: ink)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                Button { toggle(block.id) } label: {
-                    Image(systemName: PRoundAction.done).font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(fill)
-                        .frame(width: PRoundAction.size, height: PRoundAction.size)
-                        .background(.white, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Mark \(next["name"] as? String ?? "block") done")
+                PRoundAction(label: "Mark \(next["name"] as? String ?? "block") done", systemImage: PRoundAction.done) { toggle(block.id) }
             }
             .foregroundStyle(ink)
             .padding(.vertical, 14).padding(.leading, 16).padding(.trailing, 14)
@@ -376,7 +369,7 @@ struct NativeTodayView: View {
                     saveMissed(missed.date, recorded: missed.recorded, task: missed.task, done: true)
                 }
                 if let next = missed.alternative {
-                    PRoundAction(label: "Swap task", systemImage: "arrow.triangle.2.circlepath", fill: .white.opacity(0.18), ink: .white) {
+                    PRoundAction(label: "Skip, show another task", systemImage: PRoundAction.skip, fill: .white.opacity(0.18), ink: .white) {
                         saveMissed(missed.date, recorded: missed.recorded, task: next, done: false)
                     }
                 }
@@ -630,7 +623,7 @@ private struct FitTitle: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
-        label.numberOfLines = 0
+        label.numberOfLines = 2
         label.clipsToBounds = false
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -644,9 +637,10 @@ private struct FitTitle: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView label: UILabel, context: Context) -> CGSize? {
         let width = max(1, proposal.width ?? 300)
-        var size: CGFloat = 46
+        // Big (56) by default; shrinks like minimumScaleFactor until the title fits in two lines.
+        var size: CGFloat = TypeScale.big
         var string = attributed(size)
-        while size > 30, height(string, width) > size * 0.9 * 2 + 4 {
+        while size > 20, height(string, width) > size * 0.9 * 2 + 4 {
             size -= 2
             string = attributed(size)
         }
