@@ -178,9 +178,19 @@ struct FoodToast: Identifiable {
 
 struct NativeFoodView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var entering = false
+    @State private var entering: Bool
     @State private var editingTargets = false
     let log: NativeLog
+    /// Opened from Today: closing search returns to Today rather than the food dashboard.
+    private let startSearching: Bool
+    private let backTitle: String
+
+    init(log: NativeLog, startSearching: Bool = false, backTitle: String = "Body") {
+        self.log = log
+        self.startSearching = startSearching
+        self.backTitle = backTitle
+        _entering = State(initialValue: startSearching)
+    }
     @State private var query = ""
     @State private var basicResults: [CatalogFood] = []
     @State private var products: [CatalogFood] = []
@@ -238,8 +248,8 @@ struct NativeFoodView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                Button(entering ? "Close" : "Body", systemImage: entering ? "xmark" : "chevron.left") {
-                    if entering { entering = false; query = "" }
+                Button(entering ? "Close" : backTitle, systemImage: entering ? "xmark" : "chevron.left") {
+                    if entering && !startSearching { entering = false; query = "" }
                     else { dismiss() }
                 }.buttonStyle(.plain)
                 Spacer()
@@ -261,6 +271,7 @@ struct NativeFoodView: View {
                 else { dashboard }
             }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
             Button {
+                if entering && startSearching { dismiss(); return }
                 entering.toggle()
                 if !entering { query = "" }
             } label: {
