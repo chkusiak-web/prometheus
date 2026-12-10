@@ -135,8 +135,19 @@ struct CreateFoodView: View {
         .onAppear { fill(draft.facts) }
     }
 
-    /// Other ways to fill the form (label scan, screenshot, link) slot in here.
-    @ViewBuilder private var sources: some View { EmptyView() }
+    /// Other ways to fill the form: scan a label, or read a screenshot or photo. Results fill empty fields for review.
+    @ViewBuilder private var sources: some View {
+        NutritionImageSources { facts in found(facts, from: "the picture") }
+    }
+
+    private func found(_ facts: NutritionFacts, from source: String) {
+        guard facts.hasNutrition else {
+            note = "Couldn't find nutrition in \(source). Try a sharper picture, or type it in."
+            return
+        }
+        fill(facts, keep: true)
+        note = "Read from \(source). Check the numbers before saving."
+    }
 
     private func field(_ label: String, text: Binding<String>, prompt: String, keyboard: UIKeyboardType = .default) -> some View {
         VStack(alignment: .leading, spacing: 4) {
