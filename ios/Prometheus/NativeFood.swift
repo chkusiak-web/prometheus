@@ -190,6 +190,7 @@ struct NativeFoodView: View {
     @State private var selection: CatalogFood?
     @State private var opening: String?
     @State private var toast: FoodToast?
+    @State private var editing: LoggedFood?
     @State private var quickAdd = false
     @State private var message: String?
     @State private var loading = false
@@ -287,6 +288,11 @@ struct NativeFoodView: View {
         .sheet(item: $selection, onDismiss: { opening = nil }) { item in
             FoodPortion(food: item, meal: meal, log: log, onAdded: added).onAppear { opening = nil }
         }
+        .sheet(item: $editing) { item in
+            LoggedFoodEditor(entry: item.entry, meals: meals, log: log) { removed in
+                if let id = removed { remove(id) }
+            }.presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $quickAdd) { QuickFood(query: query, meal: meal, log: log, onAdded: added) }
         .sheet(isPresented: $scanning, onDismiss: {
             guard let code = scannedCode else { return }
@@ -315,6 +321,12 @@ struct NativeFoodView: View {
         show(FoodToast(text: "Added to \(entry["meal"] as? String ?? meal) · \(entry["kcal"] as? Int ?? 0) kcal") {
             if let id { log.removeFood(id: id) }
         })
+    }
+
+    /// Deletes a logged food; the toast's Undo puts it back where it was.
+    private func remove(_ id: String) {
+        guard let (entry, index) = log.removeFood(id: id) else { return }
+        show(FoodToast(text: "Removed \(entry["name"] as? String ?? "food")") { log.restoreFood(entry, at: index) })
     }
 
     private func show(_ note: FoodToast) {
@@ -399,17 +411,17 @@ struct NativeFoodView: View {
                     }
                     ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
                         HStack {
-                            Text(entry["name"] as? String ?? "Food").font(.prometheusSmall)
-                            Spacer()
-                            Text("\(entry["kcal"] as? Int ?? 0)").font(.prometheusCaption.monospacedDigit()).foregroundStyle(Palette.stone)
+                            // Tap a logged food to change its amount or meal.
+                            Button { editing = LoggedFood(entry: entry) } label: {
+                                HStack {
+                                    Text(entry["name"] as? String ?? "Food").font(.prometheusSmall).multilineTextAlignment(.leading)
+                                    Spacer()
+                                    Text("\(entry["kcal"] as? Int ?? 0)").font(.prometheusCaption.monospacedDigit()).foregroundStyle(Palette.stone)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain).disabled(entry["id"] == nil)
                             if let id = entry["id"] as? String {
-                                Button("Remove \(entry["name"] as? String ?? "food")", systemImage: "xmark") {
-                                    log.update { root in
-                                        var food = log.food
-                                        food[BodyDate.today]?.removeAll { $0["id"] as? String == id }
-                                        root["food"] = food
-                                    }
-                                }.labelStyle(.iconOnly).buttonStyle(.plain).frame(minWidth: 30, minHeight: 35)
+                                Button("Remove \(entry["name"] as? String ?? "food")", systemImage: "xmark") { remove(id) }
+                                    .labelStyle(.iconOnly).buttonStyle(.plain).frame(minWidth: 30, minHeight: 35)
                             }
                         }
                     }
@@ -639,6 +651,89 @@ private struct FoodPortion: View {
 
     private func grams(_ perHundred: Double) -> String {
         (valid ? perHundred * amount / 100 : 0).formatted(.number.precision(.fractionLength(0...1)))
+    }
+}
+
+struct LoggedFood: Identifiable {
+    let entry: [String: Any]
+    var id: String { entry["id"] as? String ?? UUID().uuidString }
+}
+
+/// Changes the amount or meal of a food already logged today. Amounts scale kcal and macros together.
+private struct LoggedFoodEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let entry: [String: Any]
+    let meals: [String]
+    let log: NativeLog
+    /// Called with the entry's id when the person deletes it, so the food screen can offer Undo.
+    let onDelete: (String?) -> Void
+    @State private var amount = ""
+    @State private var meal = ""
+
+    /// Grams or millilitres when the entry has them; otherwise the amount is edited as kcal.
+    private var unit: (key: String, label: String)? {
+        if entry["grams"] is Double { return ("grams", "g") }
+        if entry["milliliters"] is Double { return ("milliliters", "mL") }
+        return nil
+    }
+    private var original: Double {
+        if let unit { return entry[unit.key] as? Double ?? 0 }
+        return Double(entry["kcal"] as? Int ?? 0)
+    }
+    private var value: Double? {
+        Double(amount.replacingOccurrences(of: ",", with: ".")).flatMap { $0 > 0 && $0 <= 100_000 ? $0 : nil }
+    }
+    private var scale: Double { original > 0 ? (value ?? 0) / original : 0 }
+    private var energy: Int { unit == nil ? Int((value ?? 0).rounded()) : Int((Double(entry["kcal"] as? Int ?? 0) * scale).rounded()) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Button("Cancel") { dismiss() }.buttonStyle(.plain)
+                Spacer()
+                Menu {
+                    ForEach(meals, id: \.self) { item in Button(item) { meal = item } }
+                } label: { Label(meal, systemImage: "chevron.down").font(.prometheusHeadline) }
+            }.frame(minHeight: 44)
+            Text((entry["name"] as? String ?? "Food").uppercased()).font(.prometheusTitle).lineLimit(3).minimumScaleFactor(0.6)
+                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("\(energy)").font(.prometheusStat(44)).monospacedDigit()
+                Text("kcal").font(.prometheusSmall).foregroundStyle(Palette.stone)
+            }
+            HStack {
+                TextField("Amount", text: $amount).keyboardType(.decimalPad).font(.title2.monospacedDigit())
+                    .accessibilityLabel(unit == nil ? "Calories" : "Amount in \(unit!.label)")
+                Text(unit?.label ?? "kcal").foregroundStyle(Palette.stone)
+            }.prometheusCard(fill: Palette.charcoal)
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                Button("Delete", role: .destructive) {
+                    dismiss()
+                    onDelete(entry["id"] as? String)
+                }.buttonStyle(PrometheusPill(fill: Palette.charcoal, ink: Palette.ember))
+                Button { save() } label: { Text("Save").frame(maxWidth: .infinity) }
+                    .buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
+                    .disabled(value == nil).opacity(value == nil ? 0.5 : 1)
+            }
+        }
+        .padding(16).foregroundStyle(.white).tint(.white)
+        .background(Palette.ink.ignoresSafeArea()).environment(\.colorScheme, .dark)
+        .onAppear {
+            meal = entry["meal"] as? String ?? "Snack"
+            amount = original.formatted(.number.grouping(.never).precision(.fractionLength(0...1)))
+        }
+    }
+
+    private func save() {
+        guard let id = entry["id"] as? String, value != nil else { return }
+        var next = entry
+        next["meal"] = meal
+        next["kcal"] = energy
+        if let unit { next[unit.key] = value }
+        for key in ["p", "c", "f"] { if let grams = entry[key] as? Double { next[key] = grams * scale } }
+        log.replaceFood(id: id, with: next)
+        dismiss()
     }
 }
 
