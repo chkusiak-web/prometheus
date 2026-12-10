@@ -87,13 +87,14 @@ extension NativeLog {
 struct ForfeitCard: View {
     let log: NativeLog
     let today: String
-    @State private var entry: [String: Any]?
+    /// Loaded by the parent (`log.forfeit(for:)` writes), so an empty slot adds no view and no stack spacing.
+    @Binding var entry: [String: Any]?
+
+    static func shows(_ entry: [String: Any]?) -> Bool { entry != nil && entry?["done"] as? Bool != true }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // A zero-height anchor so onAppear fires even when there is no card yet.
-            Color.clear.frame(height: 0).onAppear { if entry == nil { entry = log.forfeit(for: today) } }
-            if let entry, entry["done"] as? Bool != true {
+        Group {
+            if let entry, Self.shows(entry) {
                 let size = entry["size"] as? String ?? "S"
                 let misses = entry["misses"] as? Int ?? 1
                 VStack(alignment: .leading, spacing: 6) {
