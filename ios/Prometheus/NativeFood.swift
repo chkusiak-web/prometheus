@@ -87,13 +87,55 @@ private enum Catalog {
     }
 }
 
+/// Loads the food catalog once per app run and searches it off the main thread.
+private actor FoodStore {
+    static let shared = FoodStore()
+    private struct Entry { let food: CatalogFood; let words: [String] }
+    private var basics: [Entry]?
+    private var loading: Task<[Entry], Error>?
+    private var products: [String: [CatalogFood]] = [:]
+
+    /// Starts (or joins) the one-time load and word index of the basic foods.
+    func prepare() async throws {
+        if basics != nil { return }
+        let task = loading ?? Task {
+            async let legacy = Catalog.fetch("foods.json", type: [CatalogFood].self)
+            async let survey = Catalog.fetch("catalog/survey.json", type: [CatalogFood].self)
+            let foods = try await (legacy ?? []) + (survey ?? [])
+            return foods.map { Entry(food: $0, words: Catalog.terms($0.name)) }
+        }
+        loading = task
+        do { basics = try await task.value } catch { loading = nil; throw error }
+    }
+
+    func basicMatches(_ terms: [String]) async -> [CatalogFood] {
+        guard !terms.isEmpty, let basics else { return [] }
+        return basics.lazy
+            .filter { entry in terms.allSatisfy { token in entry.words.contains { $0.hasPrefix(token) } } }
+            .map(\.food)
+            .sortedForSearch(terms)
+    }
+
+    /// Branded foods for a three-letter prefix, fetched once each.
+    func productMatches(_ terms: [String], anchor: String) async throws -> [CatalogFood] {
+        let key = String(anchor.prefix(3))
+        let items: [CatalogFood]
+        if let cached = products[key] { items = cached }
+        else {
+            items = try await Catalog.fetch("catalog/search/\(key).json", type: [CatalogFood].self) ?? []
+            products[key] = items
+        }
+        return Array(items.filter { Catalog.matches($0.name, terms) }.sortedForSearch(terms).prefix(25))
+    }
+}
+
 struct NativeFoodView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var entering = false
     @State private var editingTargets = false
     let log: NativeLog
     @State private var query = ""
-    @State private var basics: [CatalogFood] = []
+    @State private var basicResults: [CatalogFood] = []
     @State private var products: [CatalogFood] = []
     @State private var showAll = false
     @State private var scanning = false
@@ -117,12 +159,6 @@ struct NativeFoodView: View {
             guard let name = $0["name"] as? String, Catalog.matches(name, Catalog.terms(query)) else { return false }
             return seen.insert(name.lowercased()).inserted
         }.prefix(6).map { $0 }
-    }
-
-    private var basicResults: [CatalogFood] {
-        guard !Catalog.terms(query).isEmpty, Catalog.barcode(query) == nil else { return [] }
-        return basics.filter { Catalog.matches($0.name, Catalog.terms(query)) }
-            .sorted { $0.name.count < $1.name.count }
     }
 
     private let meals = ["Breakfast", "Lunch", "Dinner", "Snack"]
@@ -190,11 +226,9 @@ struct NativeFoodView: View {
         .toolbar(.hidden, for: .navigationBar)
         .preferredColorScheme(.dark)
         .task {
-            do {
-                async let legacy = Catalog.fetch("foods.json", type: [CatalogFood].self)
-                async let survey = Catalog.fetch("catalog/survey.json", type: [CatalogFood].self)
-                basics = try await (legacy ?? []) + (survey ?? [])
-            } catch where !Task.isCancelled { message = "Food catalog unavailable. Recent foods and Quick Add still work." }
+            // Load and index the catalog in the background as soon as the food screen opens.
+            do { try await FoodStore.shared.prepare() }
+            catch where !Task.isCancelled { message = "Food catalog unavailable. Recent foods and Quick Add still work." }
             catch {}
         }
         .task(id: query) { await search() }
@@ -399,16 +433,17 @@ struct NativeFoodView: View {
         }.prometheusCard(fill: Palette.charcoal)
     }
 
+    /// Searches once a word is finished (a space) or typing pauses for 400 ms. A newer query cancels this one.
     private func search() async {
-        showAll = false
-        products = []
-        message = nil
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let barcode = Catalog.barcode(text)
         let terms = Catalog.terms(text)
         guard let anchor = terms.max(by: { $0.count < $1.count }), anchor.count >= 3 || barcode != nil else {
-            loading = false
+            loading = false; showAll = false; basicResults = []; products = []; message = nil
             return
+        }
+        if !query.hasSuffix(" ") && barcode == nil {
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
         }
         loading = true
         defer { if !Task.isCancelled { loading = false } }
@@ -416,20 +451,32 @@ struct NativeFoodView: View {
             if let barcode {
                 let items = try await Catalog.fetch("catalog/barcode/\(barcode.prefix(3)).json", type: [String: CatalogFood].self)
                 try Task.checkCancellation()
+                showAll = false; basicResults = []; message = nil
                 if let item = items?[barcode] {
                     products = [item]
                     selection = item
-                } else { message = "No product found. Try a name search or Quick Add." }
+                } else { products = []; message = "No product found. Try a name search or Quick Add." }
             } else {
-                try await Task.sleep(for: .milliseconds(220))
-                let items = try await Catalog.fetch("catalog/search/\(anchor.prefix(3)).json", type: [CatalogFood].self) ?? []
+                try? await FoodStore.shared.prepare()
+                let basics = await FoodStore.shared.basicMatches(terms)
                 try Task.checkCancellation()
-                products = Array(items.lazy.filter { Catalog.matches($0.name, terms) }.prefix(25))
-                if products.isEmpty && basicResults.isEmpty { message = "No matches. Try fewer words or Quick Add." }
+                let branded = try await FoodStore.shared.productMatches(terms, anchor: anchor)
+                try Task.checkCancellation()
+                showAll = false
+                basicResults = basics
+                products = branded
+                message = products.isEmpty && basicResults.isEmpty ? "No matches. Try fewer words or Quick Add." : nil
             }
         } catch where !Task.isCancelled {
             message = "Catalog lookup unavailable. Try again or use Quick Add."
         } catch {}
+    }
+}
+
+extension Sequence where Element == CatalogFood {
+    /// Search order. For now: shortest names first (ranking improves in a later change).
+    fileprivate func sortedForSearch(_ terms: [String]) -> [CatalogFood] {
+        sorted { $0.name.count < $1.name.count }
     }
 }
 
