@@ -94,6 +94,7 @@ struct NativeTodayView: View {
     @State private var adding = false
     @State private var eating = false
     @State private var planningWeek = false
+    @State private var planningTomorrow = false
     @State private var editing: AgendaBlock?
     @State private var acting: AgendaBlock?
     @State private var pendingEdit: AgendaBlock?
@@ -153,6 +154,7 @@ struct NativeTodayView: View {
         .sheet(isPresented: $adding) { AgendaEdit(log: log, source: today) }
         .fullScreenCover(isPresented: $eating) { NavigationStack { NativeFoodView(log: log, startSearching: true, backTitle: "Today") } }
         .sheet(isPresented: $planningWeek) { WeekFocusView(log: log) }
+        .fullScreenCover(isPresented: $planningTomorrow) { PlanTomorrowView(log: log) }
         .sheet(item: $editing) { AgendaEdit(log: log, block: $0, source: today) }
         .onChange(of: acting == nil) { _, closed in
             if closed, let next = pendingEdit { pendingEdit = nil; editing = next }
@@ -178,6 +180,14 @@ struct NativeTodayView: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
+                // Plan tomorrow, any time of day; opens tomorrow's plan for editing if there is one.
+                Button { planningTomorrow = true } label: {
+                    Text("Plan tomorrow").font(.system(size: 13, weight: .bold))
+                        .padding(.horizontal, 13).padding(.vertical, 7)
+                        .background(.white.opacity(0.14), in: Capsule()).foregroundStyle(.white)
+                }
+                .buttonStyle(.plain).frame(minHeight: 44).contentShape(Rectangle())
+                .accessibilityHint(log.blocks(BodyDate.add(today, days: 1)).isEmpty ? "" : "Tomorrow already has a plan; opens it to edit")
                 Button { planningWeek = true } label: {
                     Text("+ Week").font(.system(size: 13, weight: .bold))
                         .padding(.horizontal, 13).padding(.vertical, 7)
@@ -746,9 +756,7 @@ struct BlockActions: View {
     }
 
     /// Calendar events keep their time.
-    static func isFixed(_ block: [String: Any]) -> Bool {
-        block["event"] as? Bool == true || block["calendar"] != nil || block["calId"] != nil
-    }
+    static func isFixed(_ block: [String: Any]) -> Bool { PlanMath.isFixed(block) }
 }
 
 // MARK: This Week (weekly focus)
