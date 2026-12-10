@@ -230,12 +230,9 @@ struct NativeFoodView: View {
         entries.reduce(0) { $0 + ($1["kcal"] as? Int ?? 0) }
     }
 
+    /// What is left of the meal's own target, exactly as set in Edit targets.
     private func caloriesLeft(for meal: String) -> Int {
-        let values = meals.map { min(10_000, max(0, mealTargets[$0] ?? 0)) }
-        let total = values.reduce(0, +)
-        guard total > 0, let index = meals.firstIndex(of: meal) else { return 0 }
-        let share = Double(values[index]) / Double(total)
-        return Int((share * Double(log.foodTarget)).rounded()) - calories(in: entries(for: meal))
+        min(10_000, max(0, mealTargets[meal] ?? 0)) - calories(in: entries(for: meal))
     }
 
     var body: some View {
@@ -386,6 +383,13 @@ struct NativeFoodView: View {
                 ProgressView(value: min(1, Double(average) / Double(log.foodTarget)))
                     .tint(average > log.foodTarget ? Palette.ember : .white)
             }.prometheusCard(fill: Palette.charcoal)
+            if editingTargets {
+                let planned = meals.reduce(0) { $0 + min(10_000, max(0, mealTargets[$1] ?? 0)) }
+                let gap = log.foodTarget - planned
+                Text("Meals add up to \(planned.formatted()) of \(log.foodTarget.formatted()) kcal" +
+                     (gap == 0 ? "." : " · \(abs(gap).formatted()) \(gap > 0 ? "unplanned" : "over")"))
+                    .font(.prometheusCaption).foregroundStyle(gap < 0 ? Palette.ember : Palette.stone)
+            }
             ForEach(meals, id: \.self) { group in
                 let entries = entries(for: group)
                 let left = caloriesLeft(for: group)

@@ -103,6 +103,10 @@ private struct PrometheusRootView: View {
                 if phase == .active { log.reload(); checkRollover(); Task { await Health.sync(log) } }
             }
             .onReceive(clock) { _ in checkRollover() }
+            #if DEBUG
+            // Simulator checks: launch with -openFood to land on the food screen.
+            .task { if CommandLine.arguments.contains("-openFood") { selection = .body; eating = true } }
+            #endif
             .sheet(item: $bodyTool) { BodyToolView(log: log, tool: $0) }
             .alert("Could not save or load data", isPresented: Binding(get: { log.error != nil }, set: { if !$0 { log.error = nil } })) {
                 Button("OK") { log.error = nil }
