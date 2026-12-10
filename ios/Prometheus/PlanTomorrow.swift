@@ -71,7 +71,7 @@ struct PlanTomorrowView: View {
             Button("Cancel", role: .cancel) {}
             Button("Add") {
                 let name = ownQuestName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { quest = (name, questTraits.first ?? "Courage"); stage = 2 }
+                if !name.isEmpty { quest = (name, log.weakestTrait() ?? "Courage"); stage = 2 }
             }
         }
         .onAppear(perform: load)
@@ -165,9 +165,6 @@ struct PlanTomorrowView: View {
 
     // MARK: Stage 1: the timeline and tray
 
-    private var focus: [String: [String]] {
-        (log.root["weekFocus"] as? [String: [String: [String]]])?[tomorrowWeek] ?? [:]
-    }
     private var heroName: String? {
         let name = ((log.root["hero"] as? [String: [String: Any]])?[tomorrowWeek]?["name"] as? String) ?? ""
         return name.isEmpty ? nil : name
@@ -178,7 +175,6 @@ struct PlanTomorrowView: View {
     private var pills: [(name: String, pillar: String, hero: Bool)] {
         var out: [(String, String, Bool)] = []
         if let heroName { out.append((heroName, "todo", true)) }
-        for pillar in ["mind", "body"] { for area in focus[pillar] ?? [] { out.append((area, pillar, false)) } }
         let used = Set(plan.compactMap { $0["name"] as? String })
         return out.filter { !used.contains($0.0) }
     }
@@ -203,7 +199,7 @@ struct PlanTomorrowView: View {
             Spacer(minLength: 4)
             if let action {
                 Button(action: run) {
-                    Text(action).font(.system(size: 13, weight: .bold))
+                    Text(action).font(.prometheus(13, .bold))
                         .padding(.horizontal, 12).frame(minHeight: 30)
                         .background(.white.opacity(0.1), in: Capsule())
                         .frame(minHeight: 44).contentShape(Rectangle())
@@ -240,16 +236,12 @@ struct PlanTomorrowView: View {
                 }
                 dashed("Leave open") { if let cursor { skipped.insert(cursor) } }.disabled(cursor == nil)
             }
-            if pills.isEmpty && heroName == nil && focus.isEmpty {
-                Text("Pick this week’s focus with + Week to get goal pills here.")
-                    .font(.system(size: 13)).foregroundStyle(TodayPalette.pastText)
-            }
         }
     }
 
     private func dashed(_ title: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: 13, weight: .bold)).padding(.horizontal, 12).frame(minHeight: 32)
+            Text(title).font(.prometheus(13, .bold)).padding(.horizontal, 12).frame(minHeight: 32)
                 .background(on ? .white.opacity(0.18) : .clear, in: Capsule())
                 .overlay(Capsule().strokeBorder(.white.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                 .contentShape(Capsule())
@@ -268,7 +260,7 @@ struct PlanTomorrowView: View {
                 ZStack(alignment: .topLeading) {
                     ForEach(hours, id: \.self) { hour in
                         HStack(alignment: .top, spacing: 6) {
-                            Text(TodayFormat.hour(hour)).font(.system(size: 10, weight: .semibold))
+                            Text(TodayFormat.hour(hour)).font(.prometheus(10, .semibold))
                                 .foregroundStyle(TodayPalette.pastText).frame(width: 26, alignment: .leading)
                             Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.top, 6)
                         }
@@ -278,7 +270,7 @@ struct PlanTomorrowView: View {
                     Rectangle().fill(Palette.ember.opacity(0.10))
                         .frame(height: y(Self.lastHour * 60) - y(PlanMath.windDown))
                         .overlay(alignment: .topLeading) {
-                            Text("WIND-DOWN").font(.system(size: 9, weight: .bold)).tracking(0.8)
+                            Text("WIND-DOWN").font(.prometheus(9, .bold)).tracking(0.8)
                                 .foregroundStyle(Palette.ember.opacity(0.8)).padding(6)
                         }
                         .padding(.leading, 32)
@@ -331,21 +323,21 @@ struct PlanTomorrowView: View {
         let height = max(14, y(start + length) - y(start) - 2)
         let name = block["name"] as? String ?? "Block"
         HStack(alignment: length < 30 ? .center : .top, spacing: 6) {
-            Text(name).font(.system(size: 12, weight: .bold)).lineLimit(1)
+            Text(name).font(.prometheus(12, .bold)).lineLimit(1)
             if lifted {
-                Text(TodayFormat.time(start)).font(.system(size: 11, weight: .semibold)).opacity(0.85)
+                Text(TodayFormat.time(start)).font(.prometheus(11, .semibold)).opacity(0.85)
             }
             Spacer(minLength: 0)
             if editable && !pinned {
                 Button { change { PlanMath.stretchToNext(&$0, id: id) } } label: {
-                    Text(TodayFormat.length(length)).font(.system(size: 11, weight: .semibold)).opacity(0.85)
+                    Text(TodayFormat.length(length)).font(.prometheus(11, .semibold)).opacity(0.85)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(TodayFormat.length(length)). Stretch to the next block")
             } else {
-                Text(TodayFormat.length(length)).font(.system(size: 11, weight: .semibold)).opacity(0.85)
+                Text(TodayFormat.length(length)).font(.prometheus(11, .semibold)).opacity(0.85)
             }
         }
         .foregroundStyle(ink)
@@ -421,20 +413,15 @@ struct PlanTomorrowView: View {
 
     // MARK: Stage 2: quest
 
-    private var questTraits: [String] {
-        let picked = focus["soul"] ?? []
-        return picked.isEmpty ? ["Courage"] : picked
-    }
-
+    /// The three weakest traits this week, each offering its longest-not-done quest.
     private var questOptions: [(name: String, trait: String)] {
         var out: [(String, String)] = []
-        let traits = questTraits
-        for i in 0..<8 where out.count < 3 {
-            let trait = traits[i % traits.count]
-            let list = (HabitCatalog.current?.quests[trait] ?? []).compactMap { $0.count == 2 ? $0[1] : $0.first }
-            guard !list.isEmpty else { continue }
-            let name = list[(i / traits.count) % list.count]
-            if !out.contains(where: { $0.0 == name }) { out.append((name, trait)) }
+        var used = Set<String>()
+        while out.count < 3, let trait = log.weakestTrait(excluding: used) {
+            used.insert(trait)
+            if let quest = log.questRotation(trait).first?.text, !out.contains(where: { $0.0 == quest }) {
+                out.append((quest, trait))
+            }
         }
         return out
     }
@@ -445,7 +432,7 @@ struct PlanTomorrowView: View {
             Text("One soul quest for tomorrow.").font(.prometheusBody).foregroundStyle(TodayPalette.pastText)
             if let quest {
                 Button { stage = 2 } label: {
-                    Text("Keep: " + quest.name).font(.system(size: 15, weight: .bold)).multilineTextAlignment(.leading)
+                    Text("Keep: " + quest.name).font(.prometheus(15, .bold)).multilineTextAlignment(.leading)
                         .foregroundStyle(Palette.ink).padding(.horizontal, 16).padding(.vertical, 12)
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                         .background(.white, in: RoundedRectangle(cornerRadius: 14))
@@ -453,7 +440,7 @@ struct PlanTomorrowView: View {
             }
             ForEach(questOptions.filter { $0.name != quest?.name }, id: \.name) { option in
                 Button { quest = option; stage = 2 } label: {
-                    Text(option.name).font(.system(size: 15, weight: .bold)).multilineTextAlignment(.leading)
+                    Text(option.name).font(.prometheus(15, .bold)).multilineTextAlignment(.leading)
                         .foregroundStyle(Palette.ink).padding(.horizontal, 16).padding(.vertical, 12)
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                         .background(Palette.pillar("soul"), in: RoundedRectangle(cornerRadius: 14))
@@ -465,7 +452,7 @@ struct PlanTomorrowView: View {
                         .frame(width: 48, height: 48).background(.white, in: RoundedRectangle(cornerRadius: 12))
                 }.buttonStyle(.plain).accessibilityLabel("Your own quest")
                 Button { quest = nil; stage = 2 } label: {
-                    Text("No quest").font(.system(size: 14, weight: .bold)).frame(maxWidth: .infinity, minHeight: 48)
+                    Text("No quest").font(.prometheus(14, .bold)).frame(maxWidth: .infinity, minHeight: 48)
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                 }.buttonStyle(.plain)
             }
@@ -480,7 +467,7 @@ struct PlanTomorrowView: View {
             header("Your plan", back: { stage = 1 }, action: "Edit") { stage = 0 }
             if let quest {
                 Button { stage = 1 } label: {
-                    Text(quest.name).font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.ink)
+                    Text(quest.name).font(.prometheus(13, .bold)).foregroundStyle(Palette.ink)
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 12).padding(.vertical, 7).frame(minHeight: 32)
                         .background(Palette.pillar("soul"), in: RoundedRectangle(cornerRadius: 16))
@@ -489,7 +476,7 @@ struct PlanTomorrowView: View {
             timeline(editable: false)
             if !bumped.isEmpty {
                 Text("\(bumped.count) moved to \(TodayFormat.headDate(dayAfter))")
-                    .font(.system(size: 13)).foregroundStyle(TodayPalette.pastText)
+                    .font(.prometheus(13)).foregroundStyle(TodayPalette.pastText)
             }
             PPrimaryButton(title: "Lock it in", fill: .white, ink: Palette.ink) { save() }
         }

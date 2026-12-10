@@ -168,19 +168,19 @@ struct MindQuoteCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("TODAY'S QUOTE · " + dayLabel.uppercased()).font(.prometheusLabel).kerning(1.2)
-                .foregroundStyle(Color(hex: "#3FA9F5"))
+                .foregroundStyle(Palette.sky)
             Text("“\(quote.text)”").font(Archivo.font(17, weight: 700, width: 92, relativeTo: .headline))
                 .foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
             Text(quote.source).font(.prometheusCaptionBold).foregroundStyle(.white.opacity(0.55))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 18).padding(.vertical, 16)
+        .padding(Spacing.card)
         .background(Palette.ink, in: RoundedRectangle(cornerRadius: 18))
         .accessibilityElement(children: .combine)
     }
 }
 
-/// Word / idea / fact of the day: the quote card with its colors flipped (cobalt card, black label).
+/// Word / idea / fact of the day: sky card in the quote label's blue, white headline, ink text.
 struct MindDailyCard: View {
     let entry: MindDaily.Entry
 
@@ -192,25 +192,22 @@ struct MindDailyCard: View {
         }
         VStack(alignment: .leading, spacing: 8) {
             Text(entry.detail.isEmpty || entry.kind != .fact ? label : label + " · " + entry.detail.uppercased())
-                .font(.prometheusLabel).kerning(1.2).foregroundStyle(Palette.ink)
+                .font(.prometheusLabel).kerning(1.2)
             if !entry.title.isEmpty {
-                Text(entry.title).font(Archivo.display(30, relativeTo: .title1))
-                    .lineLimit(2).minimumScaleFactor(0.6)
-            }
-            Text(entry.body).font(Archivo.font(17, weight: 700, width: 92, relativeTo: .headline))
-                .fixedSize(horizontal: false, vertical: true)
-            if entry.kind == .word {
-                Text(entry.detail).font(.prometheusCaptionBold).foregroundStyle(.white.opacity(0.7))
-            }
-            if let question = entry.question {
-                Text(question).font(.prometheusCaptionBold).foregroundStyle(.white.opacity(0.7))
+                Text(entry.title).font(Archivo.font(TypeScale.body, weight: 700, width: 92, relativeTo: .headline))
+                    .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Text(entry.body).font(Archivo.font(TypeScale.body, weight: 700, width: 92, relativeTo: .headline))
+                .fixedSize(horizontal: false, vertical: true)
+            if entry.kind == .word {
+                Text(entry.detail).font(.prometheusCaptionBold).opacity(0.7)
+            }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Palette.ink)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 18).padding(.vertical, 16)
-        .background(Palette.pillar("mind"), in: RoundedRectangle(cornerRadius: 18))
+        .padding(Spacing.card)
+        .background(Palette.sky, in: RoundedRectangle(cornerRadius: 18))
         .accessibilityElement(children: .combine)
     }
 }

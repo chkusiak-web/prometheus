@@ -347,7 +347,7 @@ struct NativeWorkoutView: View {
                                         .font(.prometheusSmallBold).foregroundStyle(Palette.stone)
                                 }
                                 Spacer()
-                                PPrimaryButton(title: "Skip", fill: .white, ink: Palette.ink) {
+                                PRoundAction(label: "Skip rest", systemImage: PRoundAction.skip, fill: .white, ink: Palette.ink) {
                                     var next = workout
                                     next.restUntil = nil
                                     persist(next)
@@ -439,7 +439,7 @@ struct NativeWorkoutView: View {
             VStack(spacing: -2) {
                 Text(value).font(.prometheusStat(24)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                     .contentTransition(.numericText())
-                Text(unit.uppercased()).font(.system(size: 9, weight: .bold)).tracking(0.6).foregroundStyle(Palette.muted)
+                Text(unit.uppercased()).font(.prometheus(9, .bold)).tracking(0.6).foregroundStyle(Palette.muted)
             }.frame(minWidth: 44).accessibilityHidden(true)
             Button { step(1) } label: {
                 Image(systemName: "plus").font(.system(size: 14, weight: .bold)).frame(width: 36, height: 44)
@@ -642,7 +642,7 @@ private struct FlowChips: View {
             ForEach(rows.indices, id: \.self) { row in
                 HStack(spacing: 6) {
                     ForEach(rows[row], id: \.0) { item in
-                        Text(item.0).font(.system(size: 12, weight: .bold)).padding(.horizontal, 10).padding(.vertical, 6)
+                        Text(item.0).font(.prometheus(12, .bold)).padding(.horizontal, 10).padding(.vertical, 6)
                             .background(item.1 ? Palette.ember : Palette.charcoal, in: Capsule())
                     }
                 }

@@ -380,7 +380,7 @@ struct NativeFoodView: View {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(Palette.stone).accessibilityHidden(true)
                 TextField("Search foods or barcode", text: $query)
-                    .font(.title3.weight(.semibold)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .font(.prometheus(17, .semibold)).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .frame(minHeight: 48)
                 if !query.isEmpty {
                     Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
@@ -574,7 +574,7 @@ private struct FoodPortion: View {
                     }.font(.prometheusSmall.monospacedDigit()).foregroundStyle(Palette.stone)
                     HStack {
                         TextField("Quantity", text: $quantity).keyboardType(.decimalPad)
-                            .font(.title2.monospacedDigit()).accessibilityLabel("Quantity")
+                            .font(.prometheus(32, .bold).monospacedDigit()).accessibilityLabel("Quantity")
                         Picker("Unit", selection: Binding(get: { unit }, set: { next in
                             if valid { quantity = (amount / food.units[next].1).formatted(.number.grouping(.never).precision(.fractionLength(0...4))) }
                             unit = next
@@ -657,7 +657,7 @@ private struct LoggedFoodEditor: View {
                 Text("kcal").font(.prometheusSmall).foregroundStyle(Palette.stone)
             }
             HStack {
-                TextField("Amount", text: $amount).keyboardType(.decimalPad).font(.title2.monospacedDigit())
+                TextField("Amount", text: $amount).keyboardType(.decimalPad).font(.prometheus(32, .bold).monospacedDigit())
                     .accessibilityLabel(unit == nil ? "Calories" : "Amount in \(unit!.label)")
                 Text(unit?.label ?? "kcal").foregroundStyle(Palette.stone)
             }.prometheusCard(fill: Palette.charcoal)

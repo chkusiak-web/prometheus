@@ -45,7 +45,7 @@ struct NativeHeroView: View {
     private var goals: [[String: Any]] { log.root["goals"] as? [[String: Any]] ?? [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.block) {
             HStack {
                 Text("HERO").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -97,7 +97,7 @@ struct NativeHeroView: View {
             PSectionLabel(text: canSwap ? (questStarted ? "1 free swap left" : "Pick this week") : "Swap used this week")
             if canSwap {
                 ForEach(TodayFormat.heroQuests.filter { $0 != quest["name"] as? String }, id: \.self) { option in
-                    PRow(title: option, divided: true) {
+                    PRow(title: option, divided: true, titleFont: .prometheusBodyBold) {
                         PRoundAction(label: "Pick \(option)", systemImage: "chevron.right") { pickQuest(option) }
                     }
                 }
@@ -191,8 +191,8 @@ struct NativeHeroView: View {
         let overall = (scores.mind + scores.body + scores.soul + scores.hero) / 4
         let before = (prior.mind + prior.body + prior.soul + prior.hero) / 4
         let delta = Int(((overall - before) * 100).rounded())
-        return VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+        return VStack(alignment: .leading, spacing: Spacing.block) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.block), GridItem(.flexible())], spacing: Spacing.block) {
                 scoreTile("Mind", fraction: scores.mind, color: Palette.pillar("mind"), panel: .mind)
                 scoreTile("Body", fraction: scores.body, color: Palette.ember, panel: .body)
                 scoreTile("Soul", fraction: scores.soul, color: Palette.pillar("soul"), panel: .soul)
@@ -209,8 +209,12 @@ struct NativeHeroView: View {
                     }.padding(.top, 5)
                     Spacer()
                 }
+                Spacer(minLength: Spacing.text)
                 flame(overall)
-            }.prometheusCard(fill: Palette.ink).foregroundStyle(.white)
+                Spacer(minLength: Spacing.text)
+            }
+            .bleedCard(reserved: 250)
+            .foregroundStyle(.white)
         }
     }
 
@@ -235,7 +239,7 @@ struct NativeHeroView: View {
                     .background(.white, in: Capsule())
                     .padding(9)
             }
-            .frame(height: 94)
+            .frame(height: 80)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .animation(.easeOut(duration: 0.5), value: value)
         }
@@ -244,7 +248,7 @@ struct NativeHeroView: View {
     }
 
     private func flame(_ overall: Double) -> some View {
-        let width = 106 + 68 * overall
+        let width = 150 + 90 * overall
         let height = width * 528 / 432
         return TimelineView(.animation(minimumInterval: 0.1, paused: reduceMotion)) { tick in
             let index = reduceMotion ? 0 : Int(tick.date.timeIntervalSince1970 * 10) % 9
@@ -253,7 +257,7 @@ struct NativeHeroView: View {
                 .frame(width: width, height: height, alignment: .leading).clipped()
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 214, alignment: .bottom)
+        .frame(height: 290, alignment: .bottom)
         .accessibilityHidden(true)
     }
 

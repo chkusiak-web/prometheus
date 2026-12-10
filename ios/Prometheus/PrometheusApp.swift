@@ -33,6 +33,8 @@ enum Palette {
     static let bone = Color(red: 236 / 255, green: 232 / 255, blue: 225 / 255)
     static let paper = Color(red: 251 / 255, green: 250 / 255, blue: 247 / 255)
     static let ink = Color(red: 23 / 255, green: 23 / 255, blue: 26 / 255)
+    /// The Mind quote label blue; also fills the daily idea card.
+    static let sky = Color(hex: "#3FA9F5")
     static let charcoal = Color(red: 42 / 255, green: 42 / 255, blue: 46 / 255)
     static let muted = Color(red: 111 / 255, green: 106 / 255, blue: 99 / 255)
     static let stone = Color(red: 217 / 255, green: 212 / 255, blue: 204 / 255)
@@ -70,7 +72,7 @@ private struct PrometheusRootView: View {
                     NativeTodayView(log: log)
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: Spacing.block) {
                             switch selection {
                             case .today: EmptyView()
                             case .body: bodyScreen
@@ -88,12 +90,7 @@ private struct PrometheusRootView: View {
                 }
             }
             .foregroundStyle(Palette.ink)
-            .background(alignment: .top) {
-                if selection == .soul {
-                    Palette.bone.frame(height: 300).ignoresSafeArea(edges: .top)
-                }
-            }
-            .background((selection == .soul ? Palette.ink : Palette.bone).ignoresSafeArea())
+            .background(Palette.bone.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
             .toolbar(.hidden, for: .navigationBar)
             .id(appDay)
@@ -316,6 +313,9 @@ private struct PrometheusRootView: View {
     }
 
 
+    /// Soul and Hero end in a full-bleed ink card, so their bar flips to cream over it.
+    private var creamBar: Bool { selection == .soul || selection == .hero }
+
     private var tabBar: some View {
         HStack(spacing: 0) {
             ForEach(PrometheusTab.allCases) { tab in
@@ -323,7 +323,7 @@ private struct PrometheusRootView: View {
                     selection = tab
                 } label: {
                     TabGlyph(tab: tab)
-                        .strokeBorder(selection == tab ? .white : Palette.stone, lineWidth: 1.8)
+                        .strokeBorder(selection == tab ? .white : creamBar ? Palette.ink : Palette.stone, lineWidth: 1.8)
                         .frame(width: 24, height: 24)
                         .frame(width: 48, height: 44)
                         .background(selection == tab ? Palette.ember : .clear, in: Capsule())
@@ -336,12 +336,12 @@ private struct PrometheusRootView: View {
             }
         }
         .padding(6)
-        .background(selection == .hero || selection == .soul ? Palette.charcoal : Palette.ink, in: Capsule())
+        .background(creamBar ? Palette.bone : Palette.ink, in: Capsule())
         .frame(maxWidth: 488)
         .padding(.horizontal, 16)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity)
-        .background(selection == .soul ? Palette.ink : selection == .today ? Color.clear : Palette.bone)
+        .background((creamBar ? Palette.ink : selection == .today ? Color.clear : Palette.bone).ignoresSafeArea(edges: .bottom))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tabs")
     }
@@ -399,9 +399,9 @@ enum Archivo {
         return UIFont(descriptor: descriptor, size: size)
     }
 
-    /// Scales with Dynamic Type through UIFontMetrics.
+    /// Scales with Dynamic Type through UIFontMetrics. Every size snaps to the 4-size scale.
     static func font(_ size: CGFloat, weight: CGFloat = 400, width: CGFloat = 100, relativeTo style: UIFont.TextStyle = .body) -> Font {
-        Font(UIFontMetrics(forTextStyle: style).scaledFont(for: uiFont(size, weight: weight, width: width)))
+        Font(UIFontMetrics(forTextStyle: style).scaledFont(for: uiFont(TypeScale.snap(size), weight: weight, width: width)))
     }
 
     /// Display: heavy and condensed (prototype: 800, 62%).
@@ -410,25 +410,70 @@ enum Archivo {
     }
 }
 
+/// The app's only four text sizes. Weight, width and caps carry the rest of the hierarchy.
+enum TypeScale {
+    static let big: CGFloat = 56
+    static let heading: CGFloat = 32
+    static let body: CGFloat = 17
+    static let small: CGFloat = 13
+
+    /// Snap any requested size onto the scale.
+    static func snap(_ size: CGFloat) -> CGFloat {
+        size < 15 ? small : size < 24 ? body : size < 44 ? heading : big
+    }
+}
+
+/// Shared spacing: between blocks, inside cards, between lines of text in a card.
+enum Spacing {
+    static let block: CGFloat = 12
+    static let card: CGFloat = 16
+    static let text: CGFloat = 8
+}
+
 extension Font {
-    static var prometheusTitle: Font { Archivo.display(44) }
-    static var prometheusHeading: Font { Archivo.display(30, relativeTo: .title1) }
-    static var prometheusLabel: Font { Archivo.font(11, weight: 600, width: 87, relativeTo: .caption1) }
-    static var prometheusBody: Font { Archivo.font(15) }
+    static var prometheusTitle: Font { Archivo.display(TypeScale.big) }
+    static var prometheusHeading: Font { Archivo.display(TypeScale.heading, relativeTo: .title1) }
+    static var prometheusLabel: Font { Archivo.font(TypeScale.small, weight: 600, width: 87, relativeTo: .caption1) }
+    static var prometheusBody: Font { Archivo.font(TypeScale.body) }
     static var prometheusHeadline: Font { prometheusBodySemibold }
-    static var prometheusBodySemibold: Font { Archivo.font(15, weight: 600) }
-    static var prometheusBodyBold: Font { Archivo.font(15, weight: 700) }
-    static var prometheusSmall: Font { Archivo.font(13, relativeTo: .subheadline) }
-    static var prometheusSmallSemibold: Font { Archivo.font(13, weight: 600, relativeTo: .subheadline) }
-    static var prometheusSmallBold: Font { Archivo.font(13, weight: 700, relativeTo: .subheadline) }
-    static var prometheusCaption: Font { Archivo.font(12, relativeTo: .caption1) }
-    static var prometheusCaptionBold: Font { Archivo.font(12, weight: 700, relativeTo: .caption1) }
+    static var prometheusBodySemibold: Font { Archivo.font(TypeScale.body, weight: 600) }
+    static var prometheusBodyBold: Font { Archivo.font(TypeScale.body, weight: 700) }
+    static var prometheusSmall: Font { Archivo.font(TypeScale.body, relativeTo: .subheadline) }
+    static var prometheusSmallSemibold: Font { Archivo.font(TypeScale.body, weight: 600, relativeTo: .subheadline) }
+    static var prometheusSmallBold: Font { Archivo.font(TypeScale.body, weight: 700, relativeTo: .subheadline) }
+    static var prometheusCaption: Font { Archivo.font(TypeScale.small, relativeTo: .caption1) }
+    static var prometheusCaptionBold: Font { Archivo.font(TypeScale.small, weight: 700, relativeTo: .caption1) }
+
+    /// Archivo at a snapped scale size; replaces ad-hoc `.system(size:)` text.
+    static func prometheus(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        let w: CGFloat = switch weight {
+        case .medium: 500
+        case .semibold: 600
+        case .bold: 700
+        case .heavy: 800
+        case .black: 900
+        default: 400
+        }
+        return Archivo.font(size, weight: w, relativeTo: size < 15 ? .caption1 : .body)
+    }
 }
 
 extension View {
+    /// The last card on Soul and Hero: full width, ink, running down under the tab bar.
+    /// `reserved` is roughly the height of everything above it, so the card fills the rest of the screen.
+    func bleedCard(reserved: CGFloat) -> some View {
+        self.padding(.horizontal, Spacing.card).padding(.top, Spacing.card)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .containerRelativeFrame(.vertical, alignment: .top) { height, _ in max(height - reserved, 420) }
+            .background {
+                UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
+                    .fill(Palette.ink).padding(.horizontal, -16).padding(.bottom, -1000)
+            }
+    }
+
     func prometheusCard(fill: Color = Palette.paper) -> some View {
         self.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
+            .padding(Spacing.card)
             .background(fill, in: RoundedRectangle(cornerRadius: 18))
     }
 }
