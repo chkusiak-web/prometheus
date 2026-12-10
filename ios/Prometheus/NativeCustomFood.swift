@@ -82,6 +82,10 @@ struct CreateFoodView: View {
     @State private var sodium = ""
     @State private var more = false
     @State private var note: String?
+    @State private var linking = false
+    @State private var link = ""
+    @State private var fetching: Task<Void, Never>?
+    @FocusState private var linkFocused: Bool
 
     private func number(_ text: String) -> Double? {
         Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
@@ -133,11 +137,53 @@ struct CreateFoodView: View {
         .padding(16).foregroundStyle(.white).tint(.white)
         .background(Palette.ink.ignoresSafeArea()).environment(\.colorScheme, .dark)
         .onAppear { fill(draft.facts) }
+        .onDisappear { fetching?.cancel() }
     }
 
     /// Other ways to fill the form: scan a label, or read a screenshot or photo. Results fill empty fields for review.
     @ViewBuilder private var sources: some View {
         NutritionImageSources { facts in found(facts, from: "the picture") }
+        if linking {
+            HStack(spacing: 8) {
+                TextField("Paste a link to a food page", text: $link)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($linkFocused).submitLabel(.go).onSubmit(importLink)
+                    .padding(.horizontal, 12).frame(minHeight: 44)
+                    .background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 12))
+                if fetching != nil { ProgressView().frame(width: 60) }
+                else {
+                    Button("Read", action: importLink).font(.prometheusSmallBold).frame(minWidth: 60, minHeight: 44)
+                        .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        } else {
+            Button {
+                linking = true
+                linkFocused = true
+            } label: { Label("From a link", systemImage: "link") }
+                .buttonStyle(PrometheusPill(fill: Palette.charcoal, ink: .white)).font(.prometheusSmallBold)
+        }
+    }
+
+    /// Fetches the page and fills the form. Pages that block apps or draw with JavaScript point to the screenshot path.
+    private func importLink() {
+        let address = link
+        fetching?.cancel()
+        linkFocused = false
+        note = nil
+        fetching = Task {
+            defer { fetching = nil }
+            do {
+                let facts = try await LinkImporter.load(address)
+                if Task.isCancelled { return }
+                found(facts, from: "that page")
+            } catch LinkImporter.Failure.badLink {
+                note = "That doesn't look like a web link."
+            } catch {
+                if Task.isCancelled { return }
+                note = "Couldn't read that page. Try a screenshot instead: tap From screenshot or photo."
+            }
+        }
     }
 
     private func found(_ facts: NutritionFacts, from source: String) {
