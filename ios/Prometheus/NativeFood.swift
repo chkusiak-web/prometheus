@@ -167,9 +167,8 @@ struct NativeFoodView: View {
                         Label(meal, systemImage: "chevron.down").font(.prometheusHeadline)
                     }
                     Spacer()
-                    let left = caloriesLeft(for: meal)
-                    Text("\(abs(left)) \(left < 0 ? "over" : "left")")
-                        .font(.prometheusCaption.monospacedDigit()).foregroundStyle(left < 0 ? Palette.ember : Palette.stone)
+                    Button("Scan barcode", systemImage: "barcode.viewfinder") { scanning = true }
+                        .labelStyle(.iconOnly).font(.title3).frame(width: 44, height: 44).buttonStyle(.plain)
                 } else {
                     Button(editingTargets ? "Done" : "Edit targets") { editingTargets.toggle() }.buttonStyle(.plain)
                 }
@@ -336,13 +335,23 @@ struct NativeFoodView: View {
     private var entryContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(Palette.stone).accessibilityHidden(true)
                 TextField("Search foods or barcode", text: $query)
                     .font(.title3.weight(.semibold)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("Scan", systemImage: "barcode.viewfinder") { scanning = true }
-                    .labelStyle(.iconOnly).frame(width: 44, height: 44).accessibilityLabel("Scan barcode")
+                    .frame(minHeight: 48)
+                if !query.isEmpty {
+                    Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
+                        .labelStyle(.iconOnly).foregroundStyle(Palette.stone).frame(width: 44, height: 44).buttonStyle(.plain)
+                }
             }.padding(.horizontal, 12).background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 14))
-            Button("Quick add calories") { quickAdd = true }
-                .buttonStyle(.plain).font(.prometheusSmallBold).foregroundStyle(Palette.stone)
+            HStack {
+                Button("Quick add calories") { quickAdd = true }
+                    .buttonStyle(.plain).font(.prometheusSmallBold).foregroundStyle(Palette.stone)
+                Spacer()
+                let left = caloriesLeft(for: meal)
+                Text("\(abs(left)) kcal \(left < 0 ? "over" : "left") in \(meal)")
+                    .font(.prometheusCaption.monospacedDigit()).foregroundStyle(left < 0 ? Palette.ember : Palette.stone)
+            }
             if let message { Text(message).font(.prometheusSmall).foregroundStyle(Palette.stone) }
             if loading { ProgressView("Searching foods") }
             if !recent.isEmpty {
