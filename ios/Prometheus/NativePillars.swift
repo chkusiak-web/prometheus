@@ -87,24 +87,36 @@ struct NativeMindView: View {
     let log: NativeLog
     @State private var area: String?
     @State private var checkIn = false
-    @State private var initialCorner: HabitCatalog.Corner?
 
     var body: some View {
-        let currentWeek = BodyDate.week(BodyDate.today)
+        let today = BodyDate.today
+        let currentWeek = BodyDate.week(today)
         let blocks = currentWeek.flatMap { log.blocks($0) }
-        VStack(alignment: .leading, spacing: 12) {
-            Text("MIND").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
-            let areas = (HabitCatalog.current?.cats ?? []).flatMap { category in
-                category.areas.map { area in
-                    let count = blocks.filter { $0["area"] as? String == area.n && $0["done"] as? Bool == true }.count
-                    return WheelItem(name: area.n, color: Color(hex: category.color), count: count, goal: area.goal)
-                }
+        let todayMind = log.blocks(today).filter { $0["pillar"] as? String == "mind" && $0["done"] as? Bool != true }
+        let areas = (HabitCatalog.current?.cats ?? []).flatMap { category in
+            category.areas.map { area in
+                let count = blocks.filter { $0["area"] as? String == area.n && $0["done"] as? Bool == true }.count
+                return WheelItem(name: area.n, color: Color(hex: category.color), count: count, goal: area.goal,
+                                 planned: todayMind.contains { $0["area"] as? String == area.n })
             }
-            MindWheel(areas: areas) { area = $0 }
-                .frame(maxWidth: 306)
-                .frame(maxWidth: .infinity)
-            EmotionRing(log: log) { initialCorner = $0; checkIn = true }
-
+        }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .lastTextBaseline) {
+                Text("MIND").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text("\(areas.filter { $0.count > 0 }.count) OF \(areas.count) LIT THIS WEEK")
+                    .font(.prometheusLabel).kerning(1.2).foregroundStyle(Palette.muted)
+            }
+            MindQuoteCard(quote: MindDaily.quote(for: today), dayLabel: Self.weekday(today))
+            ZStack {
+                MindWheel(areas: areas) { area = $0 }
+                MindHub(next: nextTask(todayMind)) { id in complete(id) }
+            }
+            .frame(maxWidth: 290)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            MindDailyCard(entry: MindDaily.entry(for: today))
+            MindCheckInRow(log: log, week: Set(currentWeek)) { checkIn = true }
         }
         .sheet(isPresented: Binding(get: { area != nil }, set: { if !$0 { area = nil } })) {
             if let area {
@@ -112,7 +124,107 @@ struct NativeMindView: View {
                 ActivitySheet(log: log, name: area, pillar: "mind", templates: templates)
             }
         }
-        .fullScreenCover(isPresented: $checkIn) { EmotionCheckIn(log: log, initialCorner: initialCorner) }
+        .fullScreenCover(isPresented: $checkIn) { EmotionCheckIn(log: log) }
+    }
+
+    /// The next open Mind block: the first still running or ahead, then any unscheduled one, then the earliest missed.
+    private func nextTask(_ open: [[String: Any]]) -> [String: Any]? {
+        let now = BodyDate.minutes(Date())
+        let timed = open.filter { $0["start"] is Int }.sorted { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
+        return timed.first { ($0["start"] as? Int ?? 0) + ($0["len"] as? Int ?? 30) > now }
+            ?? open.first { !($0["start"] is Int) } ?? timed.first
+    }
+
+    private func complete(_ id: String) {
+        withAnimation(.spring(duration: 0.8, bounce: 0.25)) {
+            _ = log.updateBlocks(BodyDate.today) { blocks in
+                guard let match = blocks.firstIndex(where: { $0["id"] as? String == id }) else { return }
+                blocks[match]["done"] = true
+                blocks[match]["doneAt"] = NativeTraining.now
+            }
+        }
+    }
+
+    private static func weekday(_ key: String) -> String {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, let date = Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        else { return "" }
+        return date.formatted(.dateTime.weekday(.abbreviated))
+    }
+}
+
+/// The wheel's hub: the next Mind task on today's plan. Tap to check it off.
+private struct MindHub: View {
+    let next: [String: Any]?
+    let done: (String) -> Void
+
+    var body: some View {
+        let name = next?["name"] as? String
+        let id = next?["id"] as? String
+        Button { if let id { done(id) } } label: {
+            VStack(spacing: 3) {
+                Text(name == nil ? "ALL CLEAR" : "NEXT").font(Archivo.font(8, weight: 800, relativeTo: .caption2)).kerning(1.3)
+                    .foregroundStyle(Color(hex: "#3FA9F5"))
+                Text(name ?? "Tap a wedge").font(Archivo.font(12, weight: 800, relativeTo: .caption1))
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
+                if let next {
+                    Text(TodayFormat.length(next["len"] as? Int ?? 30) + " · tap ✓")
+                        .font(Archivo.font(9, relativeTo: .caption2)).foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            .foregroundStyle(.white).padding(8)
+            .frame(width: 92, height: 92)
+            .background(Palette.ink, in: Circle())
+            .overlay(Circle().strokeBorder(Palette.bone, lineWidth: 5).padding(-5))
+            .contentTransition(.opacity)
+            .animation(.easeInOut(duration: 0.3), value: id)
+        }
+        .buttonStyle(.plain)
+        .disabled(id == nil)
+        .accessibilityLabel(name.map { "Next: \($0). Double tap to mark done" } ?? "Nothing left on today's plan")
+    }
+}
+
+/// Check-in entry point: a mood-color ring around a black plus, with the last check-in and the week's mood.
+private struct MindCheckInRow: View {
+    let log: NativeLog
+    let week: Set<String>
+    let open: () -> Void
+
+    var body: some View {
+        let entries = log.root["checkins"] as? [[String: Any]] ?? []
+        let thisWeek = entries.filter { week.contains($0["day"] as? String ?? "") }
+        let mostly = Dictionary(grouping: thisWeek.compactMap { $0["corner"] as? String }, by: { $0 })
+            .max { $0.value.count < $1.value.count }?.key
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Circle()
+                    .strokeBorder(AngularGradient(colors: [Palette.ember, Color(hex: "#FFB000"), Color(hex: "#13A06F"),
+                                                           Color(hex: "#2F5BEA"), Palette.ember], center: .center), lineWidth: 7)
+                    .frame(width: 48, height: 48)
+                    .overlay(Image(systemName: "plus").font(.system(size: 16, weight: .medium)).foregroundStyle(.white)
+                        .frame(width: 34, height: 34).background(Palette.ink, in: Circle()))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Check in").font(.prometheusSmallBold).foregroundStyle(Palette.ink)
+                    Text(summary(last: entries.last, mostly: mostly)).font(.prometheusCaption).foregroundStyle(Palette.muted)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Check in")
+    }
+
+    private func summary(last: [String: Any]?, mostly: String?) -> String {
+        guard let last, let corner = last["corner"] as? String else { return "How's the head?" }
+        var text = "Last: " + corner
+        if let ts = last["ts"] as? Double {
+            text += ", " + RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: ts / 1000), relativeTo: Date())
+        }
+        if let mostly { text += " · mostly \(mostly) this week" }
+        return text
     }
 }
 
@@ -124,7 +236,6 @@ private struct EmotionCheckIn: View {
     @State private var stress = 3
     @State private var drive = 3
     @State private var addedQuest: (name: String, reason: String)?
-    var initialCorner: HabitCatalog.Corner?
 
     /// Stress 4–5, Drive 1 or Drive 5 puts a short Emotion quest on today (as on the web).
     private func emotionQuest() -> (name: String, reason: String)? {
@@ -225,58 +336,6 @@ private struct EmotionCheckIn: View {
                 }
             }.padding(16)
         }.background(Palette.bone.ignoresSafeArea()).foregroundStyle(Palette.ink)
-            .onAppear { corner = initialCorner }
-    }
-}
-
-private struct EmotionRing: View {
-    let log: NativeLog
-    let choose: (HabitCatalog.Corner?) -> Void
-
-    var body: some View {
-        let corners = HabitCatalog.current?.corners ?? []
-        let entries = log.root["checkins"] as? [[String: Any]] ?? []
-        let today = entries.filter { $0["day"] as? String == BodyDate.today }
-        return VStack(spacing: 12) {
-            ZStack {
-                let green = Color(hex: "#13A06F"), blue = Color(hex: "#2F5BEA"), yellow = Color(hex: "#FFB000")
-                Circle().strokeBorder(AngularGradient(
-                    stops: [.init(color: Color(hex: "#FF8A0E"), location: 0), .init(color: yellow, location: 0.125),
-                            .init(color: green, location: 0.375), .init(color: blue, location: 0.625),
-                            .init(color: Palette.ember, location: 0.875), .init(color: Color(hex: "#FF8A0E"), location: 1)],
-                    center: .center, angle: .degrees(-90)), lineWidth: 26)
-                    .frame(width: 160, height: 160)
-                Button { choose(nil) } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: "plus").font(.system(size: 29, weight: .light))
-                        Text("CHECK IN").font(.prometheusLabel)
-                    }.foregroundStyle(.white).frame(width: 90, height: 90)
-                        .background(Palette.ink, in: Circle())
-                        .overlay(Circle().strokeBorder(Color(hex: "#FFB000"), lineWidth: 3))
-                        .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
-                }.buttonStyle(.plain).accessibilityLabel("Check in")
-                ForEach(Array(corners.enumerated()), id: \.offset) { i, corner in
-                    let count = today.filter { $0["corner"] as? String == corner.n }.count
-                    let left = i % 2 == 0
-                    let top = i < 2
-                    Button { choose(corner) } label: {
-                        Circle().fill(.white).frame(width: 10, height: 10)
-                            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .accessibilityLabel(count == 0 ? corner.n : "\(corner.n), \(count) check-ins today")
-                        .offset(x: left ? -54 : 54, y: top ? -54 : 54)
-                    Text(count == 0 ? corner.n : "\(corner.n) \(count)")
-                        .font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.ink)
-                        .offset(x: left ? -100 : 100, y: top ? -54 : 54)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }.frame(height: 184)
-            if let word = entries.last?["word"] as? String {
-                Text("Last check-in · " + word).font(.prometheusCaption).foregroundStyle(Palette.muted)
-            }
-        }.frame(maxWidth: .infinity)
     }
 }
 
@@ -536,11 +595,13 @@ private struct WheelItem {
     let color: Color
     let count: Int
     let goal: Int
+    var planned = false
 }
 
 private struct Wedge: Shape {
     let index: Int
-    let fraction: Double
+    var fraction: Double
+    var animatableData: Double { get { fraction } set { fraction = newValue } }
 
     func path(in rect: CGRect) -> Path {
         let middle = CGPoint(x: rect.midX, y: rect.midY)
@@ -565,30 +626,44 @@ private struct Wedge: Shape {
     }
 }
 
+/// The Mind wheel, alive: it breathes slowly, wedges on today's plan pulse, and a check-off sweeps its wedge out.
 private struct MindWheel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let areas: [WheelItem]
     let choose: (String) -> Void
 
     var body: some View {
-        ZStack {
-            ForEach(Array(areas.enumerated()), id: \.offset) { index, item in
-                let shape = Wedge(index: index, fraction: 1)
-                Button { choose(item.name) } label: {
-                    ZStack {
-                        shape.fill(item.color)
-                            .overlay(shape.stroke(item.color, style: StrokeStyle(lineWidth: 12, lineJoin: .round)))
-                            .compositingGroup().opacity(0.30)
-                        if item.count > 0 {
-                            let progress = Wedge(index: index, fraction: sqrt(min(1, Double(item.count) / Double(max(1, item.goal)))))
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+            let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+            let breath = 1 + 0.022 * sin(t * 2 * .pi / 4)
+            let pulse = reduceMotion ? 0.6 : 0.5 + 0.5 * sin(t * 2 * .pi / 1.8)
+            ZStack {
+                ForEach(Array(areas.enumerated()), id: \.offset) { index, item in
+                    let shape = Wedge(index: index, fraction: 1)
+                    let progress = Wedge(index: index, fraction: sqrt(min(1, Double(item.count) / Double(max(1, item.goal)))))
+                    Button { choose(item.name) } label: {
+                        ZStack {
+                            shape.fill(item.color)
+                                .overlay(shape.stroke(item.color, style: StrokeStyle(lineWidth: 12, lineJoin: .round)))
+                                .compositingGroup().opacity(0.22)
+                            if item.planned {
+                                // Today's areas pulse between pale and half-lit until they're done.
+                                shape.fill(item.color)
+                                    .overlay(shape.stroke(item.color, style: StrokeStyle(lineWidth: 12, lineJoin: .round)))
+                                    .compositingGroup().opacity(0.45 * pulse)
+                            }
                             progress.fill(item.color)
                                 .overlay(progress.stroke(item.color, style: StrokeStyle(lineWidth: 12, lineJoin: .round)))
-                        }
-                    }.contentShape(shape)
+                                .opacity(item.count > 0 ? 1 : 0)
+                        }.contentShape(shape)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(item.name), \(item.count) of \(item.goal)" + (item.planned ? ", on today's plan" : ""))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(item.name), \(item.count) of \(item.goal)")
             }
-        }.aspectRatio(1, contentMode: .fit)
+            .scaleEffect(breath)
+        }
+        .aspectRatio(1, contentMode: .fit)
     }
 }
 
