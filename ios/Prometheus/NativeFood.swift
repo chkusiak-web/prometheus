@@ -29,7 +29,7 @@ private struct CatalogFood: Decodable, Identifiable {
     /// Calories for one serving, as shown on a search result.
     var servingKcal: Int { Int((kcal * serving / 100).rounded()) }
     var summary: String {
-        let size = label.isEmpty ? "\(serving.formatted(.number.precision(.fractionLength(0...1)))) \(milliliters == nil ? "g" : "mL")" : label
+        let size = label.isEmpty || label.caseInsensitiveCompare("none") == .orderedSame ? "\(serving.formatted(.number.precision(.fractionLength(0...1)))) \(milliliters == nil ? "g" : "mL")" : label
         return "\(servingKcal) kcal · \(size)"
     }
 
@@ -136,6 +136,46 @@ private actor FoodStore {
     }
 }
 
+extension NativeLog {
+    /// Removes a logged food and returns it with its position, so it can be put back.
+    @discardableResult
+    func removeFood(id: String, on date: String = BodyDate.today) -> (entry: [String: Any], index: Int)? {
+        guard let index = food[date]?.firstIndex(where: { $0["id"] as? String == id }), let entry = food[date]?[index] else { return nil }
+        update { root in
+            var meals = food
+            meals[date]?.remove(at: index)
+            root["food"] = meals
+        }
+        return (entry, index)
+    }
+
+    func restoreFood(_ entry: [String: Any], at index: Int, on date: String = BodyDate.today) {
+        update { root in
+            var meals = food
+            var day = meals[date] ?? []
+            day.insert(entry, at: min(index, day.count))
+            meals[date] = day
+            root["food"] = meals
+        }
+    }
+
+    func replaceFood(id: String, with entry: [String: Any], on date: String = BodyDate.today) {
+        update { root in
+            var meals = food
+            guard let index = meals[date]?.firstIndex(where: { $0["id"] as? String == id }) else { return }
+            meals[date]?[index] = entry
+            root["food"] = meals
+        }
+    }
+}
+
+/// A short note at the bottom of the food screen, with an optional Undo.
+struct FoodToast: Identifiable {
+    let id = UUID()
+    let text: String
+    let undo: (() -> Void)?
+}
+
 struct NativeFoodView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var entering = false
@@ -149,6 +189,7 @@ struct NativeFoodView: View {
     @State private var scannedCode: String?
     @State private var selection: CatalogFood?
     @State private var opening: String?
+    @State private var toast: FoodToast?
     @State private var quickAdd = false
     @State private var message: String?
     @State private var loading = false
@@ -228,6 +269,9 @@ struct NativeFoodView: View {
                 Text(entering ? "Done" : "Log food").frame(maxWidth: .infinity)
             }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
         }
+        .overlay(alignment: .bottom) {
+            if let toast { toastView(toast).padding(.bottom, 64) }
+        }
         .padding(.horizontal, 16).padding(.vertical, 8)
         .background(Palette.ink.ignoresSafeArea())
         .foregroundStyle(.white).tint(.white).environment(\.colorScheme, .dark)
@@ -241,9 +285,9 @@ struct NativeFoodView: View {
         }
         .task(id: query) { await search() }
         .sheet(item: $selection, onDismiss: { opening = nil }) { item in
-            FoodPortion(food: item, meal: meal, log: log).onAppear { opening = nil }
+            FoodPortion(food: item, meal: meal, log: log, onAdded: added).onAppear { opening = nil }
         }
-        .sheet(isPresented: $quickAdd) { QuickFood(query: query, meal: meal, log: log) }
+        .sheet(isPresented: $quickAdd) { QuickFood(query: query, meal: meal, log: log, onAdded: added) }
         .sheet(isPresented: $scanning, onDismiss: {
             guard let code = scannedCode else { return }
             scannedCode = nil
@@ -263,6 +307,38 @@ struct NativeFoodView: View {
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { scanning = false } } }
             }
         }
+    }
+
+    /// Confirms an add with a haptic and a toast; Undo takes the entry back out.
+    private func added(_ entry: [String: Any]) {
+        let id = entry["id"] as? String
+        show(FoodToast(text: "Added to \(entry["meal"] as? String ?? meal) · \(entry["kcal"] as? Int ?? 0) kcal") {
+            if let id { log.removeFood(id: id) }
+        })
+    }
+
+    private func show(_ note: FoodToast) {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        withAnimation(.snappy) { toast = note }
+        Task {
+            try? await Task.sleep(for: .seconds(6))
+            if toast?.id == note.id { withAnimation(.snappy) { toast = nil } }
+        }
+    }
+
+    private func toastView(_ note: FoodToast) -> some View {
+        HStack {
+            Text(note.text).font(.prometheusSmallSemibold).lineLimit(2)
+            Spacer()
+            if let undo = note.undo {
+                Button("Undo") { undo(); withAnimation(.snappy) { toast = nil } }
+                    .font(.prometheusSmallBold).foregroundStyle(Palette.ember).frame(minWidth: 44, minHeight: 44)
+            }
+        }
+        .padding(.leading, 16).padding(.trailing, 8)
+        .background(Palette.charcoal, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private var dashboard: some View {
@@ -405,7 +481,7 @@ struct NativeFoodView: View {
                         var item = entry
                         item["id"] = UUID().uuidString
                         item["meal"] = meal
-                        if log.addFood(item) { message = "Food added." }
+                        if log.addFood(item) { added(item) }
                     } label: {
                         foodRow(entry["name"] as? String ?? "Food", detail: "\(entry["kcal"] as? Int ?? 0) kcal", icon: "plus")
                     }.buttonStyle(.plain)
@@ -499,13 +575,15 @@ private struct FoodPortion: View {
     let food: CatalogFood
     let meal: String
     let log: NativeLog
+    var onAdded: ([String: Any]) -> Void = { _ in }
     @State private var unit: Int
     @State private var quantity: String
 
-    init(food: CatalogFood, meal: String, log: NativeLog) {
+    init(food: CatalogFood, meal: String, log: NativeLog, onAdded: @escaping ([String: Any]) -> Void = { _ in }) {
         self.food = food
         self.meal = meal
         self.log = log
+        self.onAdded = onAdded
         let index = food.units.firstIndex { $0.0 == "Cups" } ?? 0
         _unit = State(initialValue: index)
         _quantity = State(initialValue: (food.serving / food.units[index].1).formatted(.number.grouping(.never).precision(.fractionLength(0...4))))
@@ -550,7 +628,7 @@ private struct FoodPortion: View {
                 var entry: [String: Any] = ["id": UUID().uuidString, "name": food.name, "meal": meal, "kcal": energy,
                     "p": food.protein * amount / 100, "c": food.carbs * amount / 100, "f": food.fat * amount / 100]
                 entry[food.milliliters == nil ? "grams" : "milliliters"] = amount
-                if log.addFood(entry) { dismiss() }
+                if log.addFood(entry) { onAdded(entry); dismiss() }
             } label: {
                 Text("Add to \(meal)").frame(maxWidth: .infinity)
             }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink)).disabled(!valid).opacity(valid ? 1 : 0.5)
@@ -569,6 +647,7 @@ private struct QuickFood: View {
     let query: String
     let meal: String
     let log: NativeLog
+    var onAdded: ([String: Any]) -> Void = { _ in }
     @State private var name = ""
     @State private var calories = ""
     private var energy: Int? { Int(calories).flatMap { (0...100_000).contains($0) ? $0 : nil } }
@@ -590,7 +669,8 @@ private struct QuickFood: View {
             Button {
                 guard let energy else { return }
                 let food = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                if log.addFood(["id": UUID().uuidString, "name": food.isEmpty ? "Quick Add" : food, "meal": meal, "kcal": energy]) { dismiss() }
+                let entry: [String: Any] = ["id": UUID().uuidString, "name": food.isEmpty ? "Quick Add" : food, "meal": meal, "kcal": energy]
+                if log.addFood(entry) { onAdded(entry); dismiss() }
             } label: {
                 Text("Add to \(meal)").frame(maxWidth: .infinity)
             }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
