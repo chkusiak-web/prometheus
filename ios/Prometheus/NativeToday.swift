@@ -95,6 +95,7 @@ struct NativeTodayView: View {
     @State private var eating = false
     @State private var planningWeek = false
     @State private var planningTomorrow = false
+    @State private var forfeit: [String: Any]?
     @State private var editing: AgendaBlock?
     @State private var acting: AgendaBlock?
     @State private var pendingEdit: AgendaBlock?
@@ -141,7 +142,7 @@ struct NativeTodayView: View {
                (log.root["bodyReviews"] as? [String: Any])?[today] == nil {
                 Button("Sunday review due") { review = true }.buttonStyle(PrometheusPill())
             }
-            ForfeitCard(log: log, today: today)
+            if ForfeitCard.shows(forfeit) { ForfeitCard(log: log, today: today, entry: $forfeit) }
             if let missed = missedPrompt { doItNow(missed) }
             upNext(mins)
             if mins >= 18 * 60 && !closed { closeCard }
@@ -151,6 +152,7 @@ struct NativeTodayView: View {
         .padding(.top, 10)
         .frame(maxWidth: 520, maxHeight: .infinity, alignment: .top)
         .frame(maxWidth: .infinity)
+        .onAppear { if forfeit == nil { forfeit = log.forfeit(for: today) } }
         .sheet(isPresented: $adding) { AgendaEdit(log: log, source: today) }
         .fullScreenCover(isPresented: $eating) { NavigationStack { NativeFoodView(log: log, startSearching: true, backTitle: "Today") } }
         .sheet(isPresented: $planningWeek) { WeekFocusView(log: log) }
@@ -182,14 +184,17 @@ struct NativeTodayView: View {
                 Spacer()
                 // Plan tomorrow, any time of day; opens tomorrow's plan for editing if there is one.
                 Button { planningTomorrow = true } label: {
-                    Text("Plan tomorrow").font(.system(size: 13, weight: .bold))
+                    Label("Tomorrow", systemImage: "moon.fill").labelStyle(HeaderPillLabel())
+                        .font(.system(size: 13, weight: .bold))
                         .padding(.horizontal, 13).padding(.vertical, 7)
-                        .background(.white.opacity(0.14), in: Capsule()).foregroundStyle(.white)
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.45), lineWidth: 1.5))
+                        .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain).frame(minHeight: 44).contentShape(Rectangle())
+                .accessibilityLabel("Plan tomorrow")
                 .accessibilityHint(log.blocks(BodyDate.add(today, days: 1)).isEmpty ? "" : "Tomorrow already has a plan; opens it to edit")
                 Button { planningWeek = true } label: {
-                    Text("+ Week").font(.system(size: 13, weight: .bold))
+                    Text("+ Week").font(.system(size: 13, weight: .bold)).lineLimit(1).fixedSize()
                         .padding(.horizontal, 13).padding(.vertical, 7)
                         .background(.white, in: Capsule()).foregroundStyle(Palette.ink)
                 }
@@ -813,5 +818,16 @@ struct WeekFocusView: View {
             all[week] = value
             root["weekFocus"] = all
         }) { dismiss() }
+    }
+}
+
+/// Icon + title for the small header pills: one line, never wraps.
+private struct HeaderPillLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.font(.system(size: 11, weight: .bold))
+            configuration.title.lineLimit(1)
+        }
+        .fixedSize()
     }
 }
