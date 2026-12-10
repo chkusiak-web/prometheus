@@ -26,6 +26,13 @@ private struct CatalogFood: Decodable, Identifiable {
         milliliters = row.isAtEnd ? nil : try row.decodeIfPresent(Double.self)
     }
 
+    /// Calories for one serving, as shown on a search result.
+    var servingKcal: Int { Int((kcal * serving / 100).rounded()) }
+    var summary: String {
+        let size = label.isEmpty ? "\(serving.formatted(.number.precision(.fractionLength(0...1)))) \(milliliters == nil ? "g" : "mL")" : label
+        return "\(servingKcal) kcal · \(size)"
+    }
+
     var units: [(String, Double)] {
         var result: [(String, Double)] = [("Servings", serving)]
         if let cups = label.range(of: #"^\d+(\.\d+)?(?= cups?\b)"#, options: [.regularExpression, .caseInsensitive]),
@@ -417,7 +424,7 @@ struct NativeFoodView: View {
 
     private func rows(_ foods: [CatalogFood]) -> some View {
         ForEach(Array(foods.enumerated()), id: \.offset) { _, item in
-            Button { selection = item } label: { foodRow(item.name, detail: item.label, icon: "chevron.right") }
+            Button { selection = item } label: { foodRow(item.name, detail: item.summary, icon: "chevron.right") }
                 .buttonStyle(.plain)
         }
     }
