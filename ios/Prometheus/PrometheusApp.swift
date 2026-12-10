@@ -71,6 +71,9 @@ private struct PrometheusRootView: View {
                 if selection == .today {
                     NativeTodayView(log: log)
                 } else {
+                    // The reader gives the visible height (inside the safe area and above the tab bar), so
+                    // Soul's and Hero's last card can stretch to the bottom of the screen and no further.
+                    GeometryReader { viewport in
                     ScrollView {
                         VStack(alignment: .leading, spacing: Spacing.block) {
                             switch selection {
@@ -83,9 +86,13 @@ private struct PrometheusRootView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(maxWidth: 520)
+                        .frame(minHeight: max(0, viewport.size.height - 20), alignment: .top)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity)
+                    }
+                    // Extra room under the last row so it clears the floating tab bar.
+                    .contentMargins(.bottom, Spacing.block, for: .scrollContent)
                     }
                 }
             }
@@ -438,9 +445,9 @@ extension Font {
     static var prometheusHeadline: Font { prometheusBodySemibold }
     static var prometheusBodySemibold: Font { Archivo.font(TypeScale.body, weight: 600) }
     static var prometheusBodyBold: Font { Archivo.font(TypeScale.body, weight: 700) }
-    static var prometheusSmall: Font { Archivo.font(TypeScale.body, relativeTo: .subheadline) }
-    static var prometheusSmallSemibold: Font { Archivo.font(TypeScale.body, weight: 600, relativeTo: .subheadline) }
-    static var prometheusSmallBold: Font { Archivo.font(TypeScale.body, weight: 700, relativeTo: .subheadline) }
+    static var prometheusSmall: Font { Archivo.font(TypeScale.small, relativeTo: .subheadline) }
+    static var prometheusSmallSemibold: Font { Archivo.font(TypeScale.small, weight: 600, relativeTo: .subheadline) }
+    static var prometheusSmallBold: Font { Archivo.font(TypeScale.small, weight: 700, relativeTo: .subheadline) }
     static var prometheusCaption: Font { Archivo.font(TypeScale.small, relativeTo: .caption1) }
     static var prometheusCaptionBold: Font { Archivo.font(TypeScale.small, weight: 700, relativeTo: .caption1) }
 
@@ -460,11 +467,11 @@ extension Font {
 
 extension View {
     /// The last card on Soul and Hero: full width, ink, running down under the tab bar.
-    /// `reserved` is roughly the height of everything above it, so the card fills the rest of the screen.
-    func bleedCard(reserved: CGFloat) -> some View {
+    /// It takes whatever height is left above the bar (the root pins the page to at least the
+    /// visible height), and its fill carries on under the bar to the bottom edge.
+    func bleedCard() -> some View {
         self.padding(.horizontal, Spacing.card).padding(.top, Spacing.card)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .containerRelativeFrame(.vertical, alignment: .top) { height, _ in max(height - reserved, 420) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
                 UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
                     .fill(Palette.ink).padding(.horizontal, -16).padding(.bottom, -1000)
