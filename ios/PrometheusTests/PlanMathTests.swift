@@ -56,6 +56,14 @@ final class PlanMathTests: XCTestCase {
         XCTAssertEqual(starts(plan), ["a": 480, "done": 510, "b": 540])
     }
 
+    func testADoneBlockCanBeDraggedItself() {
+        var plan = [block("done", 480, 30, done: true), block("b", 540, 30)]
+        PlanMath.move(&plan, id: "done", to: 540)
+        XCTAssertEqual(starts(plan), ["done": 540, "b": 570], "it moves, and pushes b along")
+        PlanMath.resize(&plan, id: "done", to: 45)
+        XCTAssertEqual(starts(plan), ["done": 540, "b": 585])
+    }
+
     func testResizeSnapsAndKeepsAQuarterHourMinimum() {
         var plan = [block("a", 480, 30), block("b", 510, 30)]
         PlanMath.resize(&plan, id: "a", to: 5)
