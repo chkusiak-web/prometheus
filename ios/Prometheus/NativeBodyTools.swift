@@ -64,6 +64,26 @@ struct BodyToolView: View {
         }
     }
 
+    /// Last 42 days, as on the web: weigh-in dots, a 7-day average line, and a dashed plan line
+    /// from the first average point at the plan's weekly pace.
+    private func weightTrend(_ weights: [String: Double], pace: Double)
+        -> (dots: [(Date, Double)], average: [(Date, Double)], plan: [(Date, Double)]) {
+        let days = (0..<42).map { BodyDate.add(today, days: $0 - 41) }
+        let values = days.map { weights[$0] }
+        var dots: [(Date, Double)] = [], average: [(Date, Double)] = []
+        guard let first = values.firstIndex(where: { $0 != nil }) else { return ([], [], []) }
+        for (i, day) in days.enumerated() {
+            guard let date = BodyDate.date(day) else { continue }
+            if let value = values[i] { dots.append((date, value)) }
+            guard i >= first else { continue }
+            let window = values[max(0, i - 6)...i].compactMap { $0 }
+            if !window.isEmpty { average.append((date, window.reduce(0, +) / Double(window.count))) }
+        }
+        guard let start = average.first, let end = BodyDate.date(days[41]) else { return (dots, average, []) }
+        let weeks = end.timeIntervalSince(start.0) / (7 * 86_400)
+        return (dots, average, [start, (end, start.1 - pace * weeks)])
+    }
+
     private var weightSheet: some View {
         let weights = log.root["weights"] as? [String: Double] ?? [:]
         let points = weights.keys.sorted().suffix(42).compactMap { key in
@@ -102,12 +122,25 @@ struct BodyToolView: View {
                           deltaColor: change.map { $0 >= weeklyPace - 0.25 } == true ? Color(hex: "#13A06F") : Palette.ember, size: 30)
                     Spacer()
                 }
-                Chart(points.indices, id: \.self) { i in
-                    LineMark(x: .value("Date", points[i].0), y: .value("Weight", points[i].1))
-                        .interpolationMethod(.catmullRom)
-                    PointMark(x: .value("Date", points[i].0), y: .value("Weight", points[i].1)).symbolSize(18)
+                let trend = weightTrend(weights, pace: weeklyPace)
+                Chart {
+                    ForEach(trend.plan.indices, id: \.self) { i in
+                        LineMark(x: .value("Date", trend.plan[i].0), y: .value("Weight", trend.plan[i].1), series: .value("Line", "Plan"))
+                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                            .foregroundStyle(Palette.muted)
+                    }
+                    ForEach(trend.dots.indices, id: \.self) { i in
+                        PointMark(x: .value("Date", trend.dots[i].0), y: .value("Weight", trend.dots[i].1))
+                            .symbolSize(18).foregroundStyle(Palette.ember.opacity(0.45))
+                    }
+                    ForEach(trend.average.indices, id: \.self) { i in
+                        LineMark(x: .value("Date", trend.average[i].0), y: .value("Weight", trend.average[i].1), series: .value("Line", "7-day average"))
+                            .interpolationMethod(.monotone)
+                            .lineStyle(StrokeStyle(lineWidth: 2.5))
+                            .foregroundStyle(Palette.ember)
+                    }
                 }
-                .foregroundStyle(Palette.ember)
+                .accessibilityLabel("Weight, last 6 weeks: weigh-ins, 7-day average and dashed plan line")
                 .chartYScale(domain: .automatic(includesZero: false))
                 .frame(height: 150)
                 .padding(12).background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
@@ -144,7 +177,10 @@ struct BodyToolView: View {
             .padding(.top, 6)
         } footer: {
             PPrimaryButton(title: "Save weigh-in", enabled: valid) {
-                if let value = decimal(number), log.setNumber(value, field: "weights", on: key) { dismiss() }
+                if let value = decimal(number), log.setNumber(value, field: "weights", on: key) {
+                    if key == BodyDate.today { Health.saveWeight(value, log: log) }
+                    dismiss()
+                }
             }
         }
     }

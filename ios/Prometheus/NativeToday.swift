@@ -8,7 +8,8 @@ struct DayStatus {
     var mind = false
     var body = false
     var soul = false
-    /// Day won: 3+ check-offs with at least one each in Mind, Body and Soul. 8 of 8 water counts as the Body check.
+    /// Day won: 3+ check-offs with at least one each in Mind, Body and Soul. Water 8/8, or food within ±50 kcal
+    /// with every meal logged, counts as the Body check.
     var won: Bool { count >= 3 && mind && body && soul }
 }
 
@@ -17,11 +18,20 @@ extension NativeLog {
         let done = blocks(date).filter { $0["done"] as? Bool == true }
         let water = (dayMap[date]?["water"] as? Int ?? 0) >= 8
         var status = DayStatus()
-        status.count = done.count + (water ? 1 : 0)
+        status.count = done.count + (water || foodOnTarget(date) ? 1 : 0)
         status.mind = done.contains { $0["pillar"] as? String == "mind" }
-        status.body = water || done.contains { $0["pillar"] as? String == "body" }
+        status.body = water || foodOnTarget(date) || done.contains { $0["pillar"] as? String == "body" }
         status.soul = done.contains { $0["pillar"] as? String == "soul" }
         return status
+    }
+
+    /// Body check by food: every meal logged and the day within ±50 kcal of the target.
+    func foodOnTarget(_ date: String) -> Bool {
+        let entries = food[date] ?? []
+        let meals = Set(entries.compactMap { ($0["meal"] as? String)?.lowercased() })
+        guard ["breakfast", "lunch", "dinner"].allSatisfy(meals.contains) else { return false }
+        let total = entries.reduce(0.0) { $0 + (($1["kcal"] as? Double) ?? Double($1["kcal"] as? Int ?? 0)) }
+        return abs(total - Double(foodTarget)) <= 50
     }
 
     /// Minutes since midnight of the app day (past 1440 between midnight and the 4 AM rollover).
@@ -96,14 +106,40 @@ struct NativeTodayView: View {
     private var blocks: [[String: Any]] { log.blocks(today) }
     private var closed: Bool { log.dayMap[today]?["closedAt"] != nil }
 
+    /// Week spoil: win all 7 days to earn it. Tap to pick the next one on your list.
+    private var weekSpoilRow: some View {
+        let week = BodyDate.week(today)
+        let won = week.filter { $0 <= today && log.dayStatus($0).won }.count
+        let lost = week.contains { log.isLost($0) }
+        return Group {
+            if let spoil = log.weekSpoil(week[0]) {
+                Button { log.rotateWeekSpoil(week[0]) } label: {
+                    HStack(spacing: 6) {
+                        Text("WEEK SPOIL").font(.prometheusLabel).foregroundStyle(Palette.muted)
+                        Text(spoil).font(.prometheusSmallBold).underline()
+                        Spacer()
+                        Text(lost ? "Missed a day" : won == 7 ? "Earned" : "\(won) of 7 won")
+                            .font(.prometheusCaption).foregroundStyle(Palette.muted)
+                    }
+                    .padding(.horizontal, 4).frame(minHeight: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Week spoil, \(spoil). \(won) of 7 days won. Tap to change.")
+            }
+        }
+    }
+
     var body: some View {
         let mins = NativeLog.appMinutes
         VStack(alignment: .leading, spacing: 10) {
             header
+            weekSpoilRow
             if BodyDate.today == BodyDate.reviewSunday(today),
                (log.root["bodyReviews"] as? [String: Any])?[today] == nil {
                 Button("Sunday review due") { review = true }.buttonStyle(PrometheusPill())
             }
+            ForfeitCard(log: log, today: today)
             if let missed = missedPrompt { doItNow(missed) }
             upNext(mins)
             if mins >= 18 * 60 && !closed { closeCard }
@@ -318,6 +354,13 @@ struct NativeTodayView: View {
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 14).padding(.horizontal, 16)
+        .onAppear {
+            // First showing: pick the task at random and keep it, as the web app does.
+            if (log.root["withholds"] as? [String: Any])?[missed.date] == nil {
+                let task = ([missed.task] + [missed.alternative].compactMap { $0 }).randomElement() ?? missed.task
+                saveMissed(missed.date, recorded: missed.recorded, task: task, done: false)
+            }
+        }
         .background(Palette.ink, in: RoundedRectangle(cornerRadius: 18))
     }
 
@@ -548,7 +591,7 @@ struct NativeTodayView: View {
         let plan = log.root["plan"] as? [String: Any]
         let tasks = (plan?["wh"] as? [String] ?? ["Take a 20-minute walk", "Tidy your desk", "Do the dishes"]).filter { !$0.isEmpty }
         let task = saved?["task"] as? String ?? tasks.first ?? "Tidy your desk"
-        return (yesterday, task, saved?["missed"] as? [String] ?? missing, tasks.first { $0 != task })
+        return (yesterday, task, saved?["missed"] as? [String] ?? missing, tasks.filter { $0 != task }.randomElement())
     }
 
     private func saveMissed(_ date: String, recorded: [String], task: String, done: Bool) {
@@ -677,10 +720,26 @@ struct BlockActions: View {
         blocks.sort { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
     }
 
+    /// Extend, then push later blocks it now overlaps, in a cascade (as on the web).
+    /// Done blocks and calendar events never move, so the cascade stops at them.
     static func extend(_ id: String, by minutes: Int, in blocks: inout [[String: Any]]) {
-        guard let i = blocks.firstIndex(where: { $0["id"] as? String == id }) else { return }
+        blocks.sort { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
+        guard var i = blocks.firstIndex(where: { $0["id"] as? String == id }) else { return }
         let start = blocks[i]["start"] as? Int ?? 0
         blocks[i]["len"] = min(1680 - start, min(360, (blocks[i]["len"] as? Int ?? 30) + minutes))
+        while i < blocks.count - 1 {
+            let end = (blocks[i]["start"] as? Int ?? 0) + (blocks[i]["len"] as? Int ?? 30)
+            let next = blocks[i + 1]
+            guard let nextStart = next["start"] as? Int, nextStart < end,
+                  next["done"] as? Bool != true, !isFixed(next) else { break }
+            blocks[i + 1]["start"] = min(1680 - (next["len"] as? Int ?? 30), end)
+            i += 1
+        }
+    }
+
+    /// Calendar events keep their time.
+    static func isFixed(_ block: [String: Any]) -> Bool {
+        block["event"] as? Bool == true || block["calendar"] != nil || block["calId"] != nil
     }
 }
 

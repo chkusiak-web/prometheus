@@ -40,13 +40,33 @@ private struct CatalogFood: Decodable, Identifiable {
 private enum Catalog {
     static let base = URL(string: "https://chkusiak-web.github.io/prometheus/")!
 
+    /// Fetches a catalog file and keeps a copy on disk, so food search still works offline.
     static func fetch<Value: Decodable>(_ path: String, type: Value.Type) async throws -> Value? {
-        let (data, response) = try await URLSession.shared.data(from: base.appendingPathComponent(path))
-        if let status = (response as? HTTPURLResponse)?.statusCode {
-            if status == 404 { return nil }
-            guard status == 200 else { throw URLError(.badServerResponse) }
+        let cached = cacheURL(path)
+        do {
+            let (data, response) = try await URLSession.shared.data(from: base.appendingPathComponent(path))
+            if let status = (response as? HTTPURLResponse)?.statusCode {
+                if status == 404 { return nil }
+                guard status == 200 else { throw URLError(.badServerResponse) }
+            }
+            let value = try JSONDecoder().decode(type, from: data)
+            if let cached {
+                try? FileManager.default.createDirectory(at: cached.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? data.write(to: cached, options: .atomic)
+            }
+            return value
+        } catch {
+            if let cached, let data = try? Data(contentsOf: cached), let value = try? JSONDecoder().decode(type, from: data) {
+                return value
+            }
+            throw error
         }
-        return try JSONDecoder().decode(type, from: data)
+    }
+
+    private static func cacheURL(_ path: String) -> URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("FoodCatalog", isDirectory: true)
+            .appendingPathComponent(path.replacingOccurrences(of: "/", with: "_"))
     }
 
     static func terms(_ value: String) -> [String] {

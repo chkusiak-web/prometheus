@@ -1,8 +1,10 @@
 import SwiftUI
+import Combine
 import CoreText
 
 @main
 struct PrometheusApp: App {
+    @UIApplicationDelegateAdaptor(ReminderDelegate.self) private var reminderDelegate
     init() {
         if let url = Bundle.main.url(forResource: "Archivo-Variable", withExtension: "ttf", subdirectory: "Fonts") {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
@@ -49,6 +51,17 @@ private struct PrometheusRootView: View {
     @State private var log = NativeLog()
     @State private var selection: PrometheusTab = .today
     @State private var bodyTool: BodyTool?
+    /// The app day rolls at 4 AM. Rebuild the screens when it does, even if the app stays open.
+    @State private var appDay = BodyDate.today
+    @Environment(\.scenePhase) private var scenePhase
+    private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+
+    private func checkRollover() {
+        let day = BodyDate.today
+        guard day != appDay else { return }
+        log.reload()
+        appDay = day
+    }
 
     var body: some View {
         NavigationStack {
@@ -83,7 +96,13 @@ private struct PrometheusRootView: View {
             .background((selection == .soul ? Palette.ink : Palette.bone).ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
             .toolbar(.hidden, for: .navigationBar)
+            .id(appDay)
             .onChange(of: selection) { _, _ in log.reload() }
+            .onChange(of: scenePhase) { _, phase in
+                // Reload too: a mood tapped on a notification is saved while the app is in the background.
+                if phase == .active { log.reload(); checkRollover(); Task { await Health.sync(log) } }
+            }
+            .onReceive(clock) { _ in checkRollover() }
             .sheet(item: $bodyTool) { BodyToolView(log: log, tool: $0) }
             .alert("Could not save or load data", isPresented: Binding(get: { log.error != nil }, set: { if !$0 { log.error = nil } })) {
                 Button("OK") { log.error = nil }

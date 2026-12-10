@@ -11,3 +11,6 @@ SUPPORTED_PLATFORMS = iphoneos iphonesimulator
 SWIFT_VERSION = 5.0
 TARGETED_DEVICE_FAMILY = 1
 INFOPLIST_KEY_NSCameraUsageDescription = Scan food package barcodes to find nutrition information.
+CODE_SIGN_ENTITLEMENTS = Prometheus/Prometheus.entitlements
+INFOPLIST_KEY_NSHealthShareUsageDescription = Prometheus reads your sleep, steps, weight and workouts to fill in your Body log.
+INFOPLIST_KEY_NSHealthUpdateUsageDescription = Prometheus saves your weigh-ins and finished workouts to Apple Health.

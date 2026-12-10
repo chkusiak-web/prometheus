@@ -132,3 +132,53 @@ extension NativeLog {
         return result
     }
 }
+
+// MARK: Soul suggestion (web parity: src/soul.ts)
+
+extension NativeLog {
+    static let soulTraits = ["Order", "Purpose", "Blessing others", "Discipline", "Courage", "Decisive action",
+                             "Learning", "Self-awareness", "Mastery", "Connection", "Presence", "Creativity"]
+
+    /// Rolling 7 days: quests done in a trait, plus half a point for each day it was in the Soul triangle.
+    func traitScores(_ today: String = BodyDate.today) -> [String: Double] {
+        var scores = Dictionary(uniqueKeysWithValues: Self.soulTraits.map { ($0, 0.0) })
+        for offset in 0..<7 {
+            let day = BodyDate.add(today, days: -offset)
+            for block in blocks(day) where block["done"] as? Bool == true {
+                if let trait = block["trait"] as? String, scores[trait] != nil { scores[trait]! += 1 }
+            }
+            for trait in dayMap[day]?["triangle"] as? [String] ?? [] where scores[trait] != nil { scores[trait]! += 0.5 }
+        }
+        return scores
+    }
+
+    /// The weakest trait this week; ties rotate by date.
+    func weakestTrait(_ today: String = BodyDate.today, excluding: Set<String> = []) -> String? {
+        let scores = traitScores(today)
+        let offset = (Int(today.suffix(2)) ?? 0) % Self.soulTraits.count
+        let order = Self.soulTraits.indices.map { Self.soulTraits[($0 + offset) % Self.soulTraits.count] }
+            .filter { !excluding.contains($0) }
+        return order.reduce(order.first) { best, trait in
+            guard let best else { return trait }
+            return scores[trait, default: 0] < scores[best, default: 0] ? trait : best
+        }
+    }
+
+    /// A trait's quests, longest-not-done first (never-done first), your own quests included. Each is (size, text).
+    func questRotation(_ trait: String) -> [(size: String, text: String)] {
+        var lastDone: [String: String] = [:]
+        for (day, value) in (root["days"] as? [String: [String: Any]] ?? [:]) {
+            for block in value["blocks"] as? [[String: Any]] ?? [] where block["done"] as? Bool == true && block["trait"] != nil {
+                if let name = block["name"] as? String, lastDone[name, default: ""] < day { lastDone[name] = day }
+            }
+        }
+        let pool = (HabitCatalog.current?.quests[trait] ?? []).compactMap { $0.count == 2 ? (size: $0[0], text: $0[1]) : nil }
+        let mine = ((root["myQuests"] as? [String: [String]])?[trait] ?? []).map { (size: "M", text: $0) }
+        return (pool + mine).enumerated()
+            .sorted { a, b in
+                let da = lastDone[a.element.text, default: ""], db = lastDone[b.element.text, default: ""]
+                return da == db ? a.offset < b.offset : da < db
+            }
+            .map(\.element)
+    }
+}
