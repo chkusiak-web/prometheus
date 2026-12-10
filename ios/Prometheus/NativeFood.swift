@@ -1,7 +1,8 @@
 import SwiftUI
 import VisionKit
 
-private struct CatalogFood: Decodable, Identifiable {
+/// A food per 100 g (or 100 mL), as the catalog stores it. Custom foods carry their own id in `custom`.
+struct CatalogFood: Decodable, Identifiable {
     let name: String
     let kcal: Double
     let protein: Double
@@ -10,9 +11,18 @@ private struct CatalogFood: Decodable, Identifiable {
     let label: String
     let grams: Double
     let milliliters: Double?
+    var custom: String? = nil
+    /// A custom food saved without a weight can only be portioned in servings.
+    var servingsOnly = false
 
-    var id: String { "\(name)|\(label)|\(kcal)" }
+    var id: String { custom ?? "\(name)|\(label)|\(kcal)" }
     var serving: Double { milliliters ?? (grams > 0 ? grams : 100) }
+
+    init(name: String, kcal: Double, protein: Double, carbs: Double, fat: Double, label: String, grams: Double,
+         milliliters: Double? = nil, custom: String? = nil) {
+        self.name = name; self.kcal = kcal; self.protein = protein; self.carbs = carbs; self.fat = fat
+        self.label = label; self.grams = grams; self.milliliters = milliliters; self.custom = custom
+    }
 
     init(from decoder: Decoder) throws {
         var row = try decoder.unkeyedContainer()
@@ -35,6 +45,7 @@ private struct CatalogFood: Decodable, Identifiable {
 
     var units: [(String, Double)] {
         var result: [(String, Double)] = [("Servings", serving)]
+        if servingsOnly { return result }
         if let cups = label.range(of: #"^\d+(\.\d+)?(?= cups?\b)"#, options: [.regularExpression, .caseInsensitive]),
            let amount = Double(label[cups]), amount > 0 {
             result.append(("Cups", serving / amount))
@@ -44,7 +55,7 @@ private struct CatalogFood: Decodable, Identifiable {
     }
 }
 
-private enum Catalog {
+enum Catalog {
     static let base = URL(string: "https://chkusiak-web.github.io/prometheus/")!
 
     /// Fetches a catalog file and keeps a copy on disk, so food search still works offline.
@@ -201,6 +212,7 @@ struct NativeFoodView: View {
     @State private var opening: String?
     @State private var toast: FoodToast?
     @State private var editing: LoggedFood?
+    @State private var creating: FoodDraft?
     @State private var quickAdd = false
     @State private var message: String?
     @State private var loading = false
@@ -219,6 +231,14 @@ struct NativeFoodView: View {
             guard let name = $0["name"] as? String, Catalog.matches(name, Catalog.terms(query)) else { return false }
             return seen.insert(name.lowercased()).inserted
         }.prefix(6).map { $0 }
+    }
+
+    /// Custom foods that match the search (all of them, newest first, when the search is empty).
+    private var myFoods: [CatalogFood] {
+        let terms = Catalog.terms(query)
+        let foods = log.customFoods.reversed().compactMap(CatalogFood.init(custom:))
+        guard !terms.isEmpty else { return Array(foods.prefix(6)) }
+        return foods.filter { Catalog.matches($0.name, terms) }.sortedForSearch(terms)
     }
 
     private let meals = ["Breakfast", "Lunch", "Dinner", "Snack"]
@@ -301,6 +321,12 @@ struct NativeFoodView: View {
                 if let id = removed { remove(id) }
             }.presentationDetents([.medium, .large])
         }
+        .sheet(item: $creating) { draft in
+            CreateFoodView(log: log, draft: draft, onSaved: { item in
+                // A new food goes straight to its portion screen, once the form has gone.
+                if draft.editing == nil { Task { try? await Task.sleep(for: .milliseconds(600)); selection = item } }
+            }, onDelete: deleteCustom)
+        }
         .sheet(isPresented: $quickAdd) { QuickFood(query: query, meal: meal, log: log, onAdded: added) }
         .sheet(isPresented: $scanning, onDismiss: {
             guard let code = scannedCode else { return }
@@ -329,6 +355,25 @@ struct NativeFoodView: View {
         show(FoodToast(text: "Added to \(entry["meal"] as? String ?? meal) · \(entry["kcal"] as? Int ?? 0) kcal") {
             if let id { log.removeFood(id: id) }
         })
+    }
+
+    /// True once a name search came back with nothing at all: offer to create the food.
+    private var noMatches: Bool {
+        !loading && Catalog.barcode(query) == nil && (Catalog.terms(query).max(by: { $0.count < $1.count })?.count ?? 0) >= 3
+            && basicResults.isEmpty && products.isEmpty && myFoods.isEmpty && recent.isEmpty
+    }
+
+    private func edit(_ item: CatalogFood) {
+        guard let id = item.custom, let food = log.customFood(id: id) else { return }
+        creating = FoodDraft(facts: NutritionFacts(name: food["name"] as? String ?? "", serving: food["serving"] as? String ?? "",
+            servingGrams: food["grams"] as? Double, kcal: food["kcal"] as? Double, protein: food["p"] as? Double,
+            carbs: food["c"] as? Double, fat: food["f"] as? Double, fiber: food["fiber"] as? Double,
+            sugar: food["sugar"] as? Double, sodium: food["sodium"] as? Double), editing: id)
+    }
+
+    private func deleteCustom(_ id: String) {
+        guard let (food, index) = log.deleteCustomFood(id: id) else { return }
+        show(FoodToast(text: "Deleted \(food["name"] as? String ?? "food")") { log.restoreCustomFood(food, at: index) })
     }
 
     /// Deletes a logged food; the toast's Undo puts it back where it was.
@@ -491,15 +536,34 @@ struct NativeFoodView: View {
                         .labelStyle(.iconOnly).foregroundStyle(Palette.stone).frame(width: 44, height: 44).buttonStyle(.plain)
                 }
             }.padding(.horizontal, 12).background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 14))
-            HStack {
-                Button("Quick add calories") { quickAdd = true }
-                    .buttonStyle(.plain).font(.prometheusSmallBold).foregroundStyle(Palette.stone)
+            HStack(spacing: 16) {
+                Button("Quick add") { quickAdd = true }
+                Button("Create food") { creating = FoodDraft(facts: NutritionFacts(name: Catalog.barcode(query) == nil ? query.trimmingCharacters(in: .whitespaces) : "")) }
                 Spacer()
                 let left = caloriesLeft(for: meal)
-                Text("\(abs(left)) kcal \(left < 0 ? "over" : "left") in \(meal)")
+                Text("\(abs(left)) \(left < 0 ? "over" : "left")")
                     .font(.prometheusCaption.monospacedDigit()).foregroundStyle(left < 0 ? Palette.ember : Palette.stone)
-            }
+                    .accessibilityLabel("\(abs(left)) kcal \(left < 0 ? "over" : "left") in \(meal)")
+            }.buttonStyle(.plain).font(.prometheusSmallBold).foregroundStyle(Palette.stone).frame(minHeight: 36)
             if let message { Text(message).font(.prometheusSmall).foregroundStyle(Palette.stone) }
+            if noMatches {
+                Button {
+                    creating = FoodDraft(facts: NutritionFacts(name: query.trimmingCharacters(in: .whitespaces)))
+                } label: {
+                    foodRow("Create “\(query.trimmingCharacters(in: .whitespaces))”", detail: "Add your own food with its calories and macros", icon: "plus")
+                }.buttonStyle(.plain)
+            }
+            if !myFoods.isEmpty {
+                Text("MY FOODS").font(.prometheusLabel).foregroundStyle(Palette.stone)
+                ForEach(myFoods) { item in
+                    Button { selection = item } label: { foodRow(item.name, detail: item.summary + " · Mine", icon: "chevron.right") }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Edit", systemImage: "pencil") { edit(item) }
+                            Button("Delete", systemImage: "trash", role: .destructive) { if let id = item.custom { deleteCustom(id) } }
+                        }
+                }
+            }
             if loading { ProgressView("Searching foods") }
             if !recent.isEmpty {
                 Text("RECENT").font(.prometheusLabel).foregroundStyle(Palette.stone)
@@ -510,7 +574,7 @@ struct NativeFoodView: View {
                         item["meal"] = meal
                         if log.addFood(item) { added(item) }
                     } label: {
-                        foodRow(entry["name"] as? String ?? "Food", detail: "\(entry["kcal"] as? Int ?? 0) kcal", icon: "plus")
+                        foodRow(entry["name"] as? String ?? "Food", detail: "\(entry["kcal"] as? Int ?? 0) kcal" + (entry["custom"] != nil ? " · Mine" : ""), icon: "plus")
                     }.buttonStyle(.plain)
                 }
             }
@@ -655,6 +719,7 @@ private struct FoodPortion: View {
                 var entry: [String: Any] = ["id": UUID().uuidString, "name": food.name, "meal": meal, "kcal": energy,
                     "p": food.protein * amount / 100, "c": food.carbs * amount / 100, "f": food.fat * amount / 100]
                 entry[food.milliliters == nil ? "grams" : "milliliters"] = amount
+                if let custom = food.custom { entry["custom"] = custom }
                 if log.addFood(entry) { onAdded(entry); dismiss() }
             } label: {
                 Text("Add to \(meal)").frame(maxWidth: .infinity)
