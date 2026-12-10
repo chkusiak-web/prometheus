@@ -111,10 +111,16 @@ struct NativeMindView: View {
             MindQuoteCard(quote: MindDaily.quote(for: today), dayLabel: Self.weekday(today))
             ZStack {
                 MindWheel(areas: areas) { area = $0 }
-                MindHub(next: nextTask(todayMind)) { id in complete(id) }
+                // The hub keeps its share of the wheel as the wheel shrinks to fit the screen.
+                GeometryReader { space in
+                    MindHub(next: nextTask(todayMind), size: min(92, min(space.size.width, space.size.height) * 0.38)) { id in complete(id) }
+                        .frame(width: space.size.width, height: space.size.height)
+                }
             }
-            .frame(width: 282, height: 282)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 282, maxHeight: 282)
             .frame(maxWidth: .infinity)
+            .layoutPriority(-1) // the wheel gives way so the screen never scrolls
             MindDailyCard(entry: MindDaily.entry(for: today))
             HStack(spacing: Spacing.block) {
                 MindCheckInRow { checkIn = true }
@@ -160,6 +166,7 @@ struct NativeMindView: View {
 /// The wheel's hub: the next Mind task on today's plan. Tap to check it off.
 private struct MindHub: View {
     let next: [String: Any]?
+    var size: CGFloat = 92
     let done: (String) -> Void
 
     var body: some View {
@@ -167,18 +174,19 @@ private struct MindHub: View {
         let id = next?["id"] as? String
         Button { if let id { done(id) } } label: {
             VStack(spacing: 3) {
-                Text(name == nil ? "ALL CLEAR" : "NEXT").font(Archivo.font(TypeScale.small, weight: 800, relativeTo: .caption2)).kerning(1)
+                Text(name == nil ? "ALL CLEAR" : "NEXT").font(Archivo.font(TypeScale.small, weight: 800, relativeTo: .caption2)).kerning(1).lineLimit(1)
                     .foregroundStyle(Palette.sky)
                 Text(name ?? "Tap a wedge").font(Archivo.font(TypeScale.small, weight: 800, relativeTo: .caption1))
-                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.4)
                 if let next {
                     Text(TodayFormat.length(next["len"] as? Int ?? 30))
                         .font(Archivo.font(TypeScale.small, relativeTo: .caption2)).foregroundStyle(.white.opacity(0.6))
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .lineLimit(1).minimumScaleFactor(0.4)
                 }
             }
             .foregroundStyle(.white).padding(8)
-            .frame(width: 92, height: 92)
+            .minimumScaleFactor(0.5)
+            .frame(width: size, height: size)
             .background(Palette.ink, in: Circle())
             .overlay(Circle().strokeBorder(Palette.bone, lineWidth: 5).padding(-5))
             .contentTransition(.opacity)

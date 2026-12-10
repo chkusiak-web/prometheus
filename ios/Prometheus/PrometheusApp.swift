@@ -71,11 +71,9 @@ private struct PrometheusRootView: View {
                 if selection == .today {
                     NativeTodayView(log: log)
                 } else {
-                    // The reader gives the visible height (inside the safe area and above the tab bar), so
-                    // Soul's and Hero's last card can stretch to the bottom of the screen and no further.
-                    GeometryReader { viewport in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: Spacing.block) {
+                    // Screens never scroll: each tab fits the space above the tab bar, and its one big
+                    // element (figure, wheel, sky, flame) takes whatever height is left. Panels may scroll.
+                    VStack(alignment: .leading, spacing: Spacing.block) {
                             switch selection {
                             case .today: EmptyView()
                             case .body: bodyScreen
@@ -84,16 +82,12 @@ private struct PrometheusRootView: View {
                             case .hero: NativeHeroView(log: log)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(maxWidth: 520)
-                        .frame(minHeight: max(0, viewport.size.height - 20), alignment: .top)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity)
-                    }
-                    // Extra room under the last row so it clears the floating tab bar.
-                    .contentMargins(.bottom, Spacing.block, for: .scrollContent)
-                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(maxWidth: 520)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, Spacing.block)
+                    .frame(maxWidth: .infinity)
                 }
             }
             .foregroundStyle(Palette.ink)
@@ -143,7 +137,8 @@ private struct PrometheusRootView: View {
             statsStrip
             // The figure gets the height; the Front/Back switch and the legend sit in its top corners.
             MuscleFigure(back: back, highlights: highlights)
-                .frame(height: 468)
+                .frame(minHeight: 200, maxHeight: .infinity)
+                .layoutPriority(-1)
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel(back ? "Back muscle illustration" : "Front muscle illustration")
                 .overlay(alignment: .topLeading) {
@@ -159,6 +154,7 @@ private struct PrometheusRootView: View {
                     }
                     .buttonStyle(.plain).padding(3).background(Palette.stone.opacity(0.6), in: Capsule())
                     .frame(minHeight: 44)
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge) // it overlays the figure, so it can't grow without limit
                 }
                 .overlay(alignment: .topTrailing) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -166,6 +162,7 @@ private struct PrometheusRootView: View {
                         legend("Sore", symbol: "circle.fill", color: Color(hex: "#A8201A"))
                         legend("Ready", symbol: "circle", color: Palette.muted)
                     }.font(.prometheusLabel).padding(.top, 8)
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
             PPrimaryButton(title: "+ Log") { logging = true }
         }
@@ -472,6 +469,7 @@ extension View {
     func bleedCard() -> some View {
         self.padding(.horizontal, Spacing.card).padding(.top, Spacing.card)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .layoutPriority(-1)
             .background {
                 UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
                     .fill(Palette.ink).padding(.horizontal, -16).padding(.bottom, -1000)
