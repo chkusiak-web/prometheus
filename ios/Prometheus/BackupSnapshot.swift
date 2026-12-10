@@ -40,6 +40,7 @@ struct BackupSnapshot {
             ("Sunday reviews", reviews.count),
             ("Mind check-ins", moods.count),
             ("Hero weeks", hero.count),
+            ("Journal pages", days.values.filter { ($0["journal"] as? String).map { !$0.isEmpty } ?? false }.count),
         ]
     }
 

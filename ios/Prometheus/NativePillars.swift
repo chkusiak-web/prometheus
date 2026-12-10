@@ -113,7 +113,7 @@ struct NativeMindView: View {
                 MindWheel(areas: areas) { area = $0 }
                 MindHub(next: nextTask(todayMind)) { id in complete(id) }
             }
-            .frame(maxWidth: 330)
+            .frame(width: 282, height: 282)
             .frame(maxWidth: .infinity)
             MindDailyCard(entry: MindDaily.entry(for: today))
             HStack(spacing: Spacing.block) {
@@ -167,13 +167,14 @@ private struct MindHub: View {
         let id = next?["id"] as? String
         Button { if let id { done(id) } } label: {
             VStack(spacing: 3) {
-                Text(name == nil ? "ALL CLEAR" : "NEXT").font(Archivo.font(8, weight: 800, relativeTo: .caption2)).kerning(1.3)
-                    .foregroundStyle(Color(hex: "#3FA9F5"))
-                Text(name ?? "Tap a wedge").font(Archivo.font(12, weight: 800, relativeTo: .caption1))
+                Text(name == nil ? "ALL CLEAR" : "NEXT").font(Archivo.font(TypeScale.small, weight: 800, relativeTo: .caption2)).kerning(1)
+                    .foregroundStyle(Palette.sky)
+                Text(name ?? "Tap a wedge").font(Archivo.font(TypeScale.small, weight: 800, relativeTo: .caption1))
                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
                 if let next {
-                    Text(TodayFormat.length(next["len"] as? Int ?? 30) + " · tap ✓")
-                        .font(Archivo.font(9, relativeTo: .caption2)).foregroundStyle(.white.opacity(0.6))
+                    Text(TodayFormat.length(next["len"] as? Int ?? 30))
+                        .font(Archivo.font(TypeScale.small, relativeTo: .caption2)).foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
             .foregroundStyle(.white).padding(8)
@@ -441,10 +442,10 @@ struct NativeSoulView: View {
                 SoulSky(names: traits, selected: Set(log.dayMap[date]?["triangle"] as? [String] ?? []), counts: counts) {
                     trait = $0
                 }
-                .frame(maxWidth: 340).frame(maxWidth: .infinity)
+                .frame(maxWidth: 380).frame(maxWidth: .infinity)
                 Spacer(minLength: Spacing.text)
             }
-            .bleedCard(reserved: 200)
+            .bleedCard()
         }
         .sheet(isPresented: Binding(get: { trait != nil }, set: { if !$0 { trait = nil } })) {
             if let trait {
@@ -568,18 +569,17 @@ struct CloseDayView: View {
                 else if traits.count < 3 { traits.insert(name) }
             }.frame(maxWidth: 350).frame(maxWidth: .infinity)
             Spacer(minLength: 0)
-            HStack {
+            HStack(spacing: Spacing.block) {
                 Button("Redraw") { traits.removeAll() }.buttonStyle(PrometheusPill(fill: Palette.charcoal))
-                Button {
-                    if triangleOnly { save() }
-                    else { stage = 3 }
-                } label: {
-                    Text("Done").frame(maxWidth: .infinity)
-                }.buttonStyle(PrometheusPill(fill: Palette.ember))
-                    .disabled(traits.count != 3).opacity(traits.count == 3 ? 1 : 0.4)
-            }
-            if !triangleOnly {
-                Button("Skip") { stage = 3 }.buttonStyle(.plain).frame(maxWidth: .infinity, minHeight: 44)
+                Spacer()
+                // Round Done / Skip pair; inverted (white) because this screen is ink.
+                PRoundAction(label: "Done", systemImage: PRoundAction.done, fill: .white, ink: Palette.ink) {
+                    if triangleOnly { save() } else { stage = 3 }
+                }
+                .disabled(traits.count != 3).opacity(traits.count == 3 ? 1 : 0.4)
+                if !triangleOnly {
+                    PRoundAction(label: "Skip", systemImage: PRoundAction.skip, fill: .white.opacity(0.18), ink: .white) { stage = 3 }
+                }
             }
         }
     }
