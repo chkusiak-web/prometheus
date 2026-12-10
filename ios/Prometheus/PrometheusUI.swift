@@ -104,12 +104,13 @@ struct PRow<Trailing: View>: View {
     var fill: Color = Palette.bone
     /// Plain list style: no card, a hairline under the row (prototype sheet lists).
     var divided = false
+    var titleFont: Font = .prometheusSmallSemibold
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.prometheusSmallSemibold).lineLimit(2)
+                Text(title).font(titleFont).lineLimit(2)
                 if let meta { Text(meta).font(.prometheusCaption).foregroundStyle(Palette.muted) }
             }
             Spacer(minLength: 4)
@@ -121,8 +122,13 @@ struct PRow<Trailing: View>: View {
     }
 }
 
-/// The round black action used at the end of a PRow.
+/// The app's one round action button: 48pt, ink fill, white glyph.
+/// Done is `checkmark`, Skip is `chevron.right` (see `PRoundAction.done` / `.skip`).
 struct PRoundAction: View {
+    static let size: CGFloat = 48
+    static let done = "checkmark"
+    static let skip = "chevron.right"
+
     let label: String
     let systemImage: String
     var fill: Color = Palette.ink
@@ -130,10 +136,10 @@ struct PRoundAction: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage).font(.system(size: 13, weight: .bold))
-                .foregroundStyle(ink).frame(width: 32, height: 32)
+            Image(systemName: systemImage).font(.system(size: 18, weight: .bold))
+                .foregroundStyle(ink).frame(width: Self.size, height: Self.size)
                 .background(fill, in: Circle())
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain).accessibilityLabel(label)
     }
@@ -353,7 +359,7 @@ struct PPill: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: 13, weight: .bold))
+            Text(title).font(.prometheus(13, .bold))
                 .padding(.horizontal, 12).frame(minHeight: 32)
                 .foregroundStyle(on ? onInk : Palette.ink)
                 .background(on ? color : Palette.bone, in: Capsule())

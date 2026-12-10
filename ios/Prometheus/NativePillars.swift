@@ -87,6 +87,7 @@ struct NativeMindView: View {
     let log: NativeLog
     @State private var area: String?
     @State private var checkIn = false
+    @State private var journaling = false
 
     var body: some View {
         let today = BodyDate.today
@@ -100,7 +101,7 @@ struct NativeMindView: View {
                                  planned: todayMind.contains { $0["area"] as? String == area.n })
             }
         }
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Spacing.block) {
             HStack(alignment: .lastTextBaseline) {
                 Text("MIND").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -112,12 +113,15 @@ struct NativeMindView: View {
                 MindWheel(areas: areas) { area = $0 }
                 MindHub(next: nextTask(todayMind)) { id in complete(id) }
             }
-            .frame(maxWidth: 290)
+            .frame(width: 282, height: 282)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
             MindDailyCard(entry: MindDaily.entry(for: today))
-            MindCheckInRow(log: log, week: Set(currentWeek)) { checkIn = true }
+            HStack(spacing: Spacing.block) {
+                MindCheckInRow { checkIn = true }
+                MindJournalButton { journaling = true }
+            }
         }
+        .sheet(isPresented: $journaling) { JournalSheet(log: log, day: today) }
         .sheet(isPresented: Binding(get: { area != nil }, set: { if !$0 { area = nil } })) {
             if let area {
                 let templates = (HabitCatalog.current?.tasks[area] ?? []).map { ($0.name, $0.minutes) }
@@ -163,13 +167,14 @@ private struct MindHub: View {
         let id = next?["id"] as? String
         Button { if let id { done(id) } } label: {
             VStack(spacing: 3) {
-                Text(name == nil ? "ALL CLEAR" : "NEXT").font(Archivo.font(8, weight: 800, relativeTo: .caption2)).kerning(1.3)
-                    .foregroundStyle(Color(hex: "#3FA9F5"))
-                Text(name ?? "Tap a wedge").font(Archivo.font(12, weight: 800, relativeTo: .caption1))
+                Text(name == nil ? "ALL CLEAR" : "NEXT").font(Archivo.font(TypeScale.small, weight: 800, relativeTo: .caption2)).kerning(1)
+                    .foregroundStyle(Palette.sky)
+                Text(name ?? "Tap a wedge").font(Archivo.font(TypeScale.small, weight: 800, relativeTo: .caption1))
                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
                 if let next {
-                    Text(TodayFormat.length(next["len"] as? Int ?? 30) + " · tap ✓")
-                        .font(Archivo.font(9, relativeTo: .caption2)).foregroundStyle(.white.opacity(0.6))
+                    Text(TodayFormat.length(next["len"] as? Int ?? 30))
+                        .font(Archivo.font(TypeScale.small, relativeTo: .caption2)).foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
             .foregroundStyle(.white).padding(8)
@@ -185,46 +190,85 @@ private struct MindHub: View {
     }
 }
 
-/// Check-in entry point: a mood-color ring around a black plus, with the last check-in and the week's mood.
+/// Check-in entry point: a slim pill with a mood-color ring around a black plus.
 private struct MindCheckInRow: View {
-    let log: NativeLog
-    let week: Set<String>
     let open: () -> Void
 
     var body: some View {
-        let entries = log.root["checkins"] as? [[String: Any]] ?? []
-        let thisWeek = entries.filter { week.contains($0["day"] as? String ?? "") }
-        let mostly = Dictionary(grouping: thisWeek.compactMap { $0["corner"] as? String }, by: { $0 })
-            .max { $0.value.count < $1.value.count }?.key
         Button(action: open) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Circle()
                     .strokeBorder(AngularGradient(colors: [Palette.ember, Color(hex: "#FFB000"), Color(hex: "#13A06F"),
-                                                           Color(hex: "#2F5BEA"), Palette.ember], center: .center), lineWidth: 7)
-                    .frame(width: 48, height: 48)
-                    .overlay(Image(systemName: "plus").font(.system(size: 16, weight: .medium)).foregroundStyle(.white)
-                        .frame(width: 34, height: 34).background(Palette.ink, in: Circle()))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Check in").font(.prometheusSmallBold).foregroundStyle(Palette.ink)
-                    Text(summary(last: entries.last, mostly: mostly)).font(.prometheusCaption).foregroundStyle(Palette.muted)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                }
+                                                           Color(hex: "#2F5BEA"), Palette.ember], center: .center), lineWidth: 5)
+                    .frame(width: 36, height: 36)
+                    .overlay(Image(systemName: "plus").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 26, height: 26).background(Palette.ink, in: Circle()))
+                Text("Check in").font(.prometheusBodyBold).foregroundStyle(Palette.ink)
                 Spacer(minLength: 0)
             }
-            .contentShape(Rectangle())
+            .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 8)
+            .background(Palette.paper, in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Check in")
     }
+}
 
-    private func summary(last: [String: Any]?, mostly: String?) -> String {
-        guard let last, let corner = last["corner"] as? String else { return "How's the head?" }
-        var text = "Last: " + corner
-        if let ts = last["ts"] as? Double {
-            text += ", " + RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: ts / 1000), relativeTo: Date())
+/// Journal entry point: the ink twin of the check-in pill.
+private struct MindJournalButton: View {
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                Image(systemName: "pencil").font(.system(size: 15, weight: .bold)).foregroundStyle(Palette.ink)
+                    .frame(width: 36, height: 36).background(.white, in: Circle())
+                Text("Journal").font(.prometheusBodyBold).foregroundStyle(.white)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 8)
+            .background(Palette.ink, in: Capsule())
+            .contentShape(Capsule())
         }
-        if let mostly { text += " · mostly \(mostly) this week" }
-        return text
+        .buttonStyle(.plain)
+        .accessibilityLabel("Journal")
+    }
+}
+
+/// Today's journal page: free text, saved per day under days[day]["journal"].
+struct JournalSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let log: NativeLog
+    let day: String
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        PSheet(kicker: TodayFormat.headDate(day), title: "Journal") {
+            TextEditor(text: $text)
+                .font(.prometheusBody)
+                .scrollContentBackground(.hidden)
+                .focused($focused)
+                .frame(minHeight: 320)
+                .padding(12)
+                .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("What's on your mind?").font(.prometheusBody).foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 17).padding(.vertical, 20).allowsHitTesting(false)
+                    }
+                }
+        } footer: {
+            PPrimaryButton(title: "Save") {
+                let entry = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if log.updateDay(day, { $0["journal"] = entry.isEmpty ? nil : entry }) { dismiss() }
+            }
+        }
+        .onAppear {
+            text = log.dayMap[day]?["journal"] as? String ?? ""
+            focused = true
+        }
     }
 }
 
@@ -351,7 +395,7 @@ struct NativeSoulView: View {
         let date = BodyDate.today
         let recent = (0..<30).flatMap { log.blocks(BodyDate.add(date, days: -$0)) }
         let planned = log.blocks(date).filter { $0["pillar"] as? String == "soul" }
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Spacing.block) {
             Text("SOUL").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
             let counts = traits.map { name in recent.filter { $0["trait"] as? String == name && $0["done"] as? Bool == true }.count }
             if let quest = planned.first(where: { quest in
@@ -394,20 +438,14 @@ struct NativeSoulView: View {
                     Button("Triangle", systemImage: "triangle") { triangle = true }
                         .buttonStyle(PrometheusPill(fill: Palette.charcoal))
                 }
+                Spacer(minLength: Spacing.text)
                 SoulSky(names: traits, selected: Set(log.dayMap[date]?["triangle"] as? [String] ?? []), counts: counts) {
                     trait = $0
                 }
-                .frame(maxWidth: 302).frame(maxWidth: .infinity)
-                .padding(.top, 2)
-                Spacer(minLength: 10)
+                .frame(maxWidth: 380).frame(maxWidth: .infinity)
+                Spacer(minLength: Spacing.text)
             }
-            .padding(.horizontal, 18).padding(.top, 16)
-            .frame(minHeight: 408, alignment: .top)
-            .background {
-                UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
-                    .fill(Palette.ink).padding(.horizontal, -16).padding(.bottom, -18)
-            }
-
+            .bleedCard()
         }
         .sheet(isPresented: Binding(get: { trait != nil }, set: { if !$0 { trait = nil } })) {
             if let trait {
@@ -418,12 +456,14 @@ struct NativeSoulView: View {
         .sheet(isPresented: $triangle) { CloseDayView(log: log, triangleOnly: true) }
     }
     private func questCard(title: String, name: String, done: @escaping () -> Void, skip: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.text) {
             Text(title.uppercased()).font(.prometheusLabel)
-            Text(name).font(.title2.weight(.black).width(.condensed))
-            HStack {
-                Button("Done", action: done).buttonStyle(PrometheusPill())
-                Button("Skip", action: skip).buttonStyle(PrometheusPill(fill: Palette.ink.opacity(0.12), ink: Palette.ink))
+            HStack(spacing: Spacing.text) {
+                Text(name).font(.prometheusHeading)
+                    .lineLimit(3).minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                PRoundAction(label: "Done", systemImage: PRoundAction.done, action: done)
+                PRoundAction(label: "Skip", systemImage: PRoundAction.skip, action: skip)
             }
         }.prometheusCard(fill: Color(hex: "#FFB000"))
     }
@@ -509,7 +549,7 @@ struct CloseDayView: View {
                 Text("Not at all")
                 Spacer()
                 Text("Completely")
-            }.font(.system(size: 13, weight: .semibold)).opacity(0.75)
+            }.font(.prometheus(13, .semibold)).opacity(0.75)
             Text("SOUL PROMPT · OPTIONAL").font(.prometheusLabel).tracking(0.9).opacity(0.7).padding(.top, 8)
             TextField("Where did \(weakestTrait) show up today?", text: $reflection, axis: .vertical)
                 .lineLimit(6...12).font(.prometheusBody).padding(14)
@@ -529,18 +569,17 @@ struct CloseDayView: View {
                 else if traits.count < 3 { traits.insert(name) }
             }.frame(maxWidth: 350).frame(maxWidth: .infinity)
             Spacer(minLength: 0)
-            HStack {
+            HStack(spacing: Spacing.block) {
                 Button("Redraw") { traits.removeAll() }.buttonStyle(PrometheusPill(fill: Palette.charcoal))
-                Button {
-                    if triangleOnly { save() }
-                    else { stage = 3 }
-                } label: {
-                    Text("Done").frame(maxWidth: .infinity)
-                }.buttonStyle(PrometheusPill(fill: Palette.ember))
-                    .disabled(traits.count != 3).opacity(traits.count == 3 ? 1 : 0.4)
-            }
-            if !triangleOnly {
-                Button("Skip") { stage = 3 }.buttonStyle(.plain).frame(maxWidth: .infinity, minHeight: 44)
+                Spacer()
+                // Round Done / Skip pair; inverted (white) because this screen is ink.
+                PRoundAction(label: "Done", systemImage: PRoundAction.done, fill: .white, ink: Palette.ink) {
+                    if triangleOnly { save() } else { stage = 3 }
+                }
+                .disabled(traits.count != 3).opacity(traits.count == 3 ? 1 : 0.4)
+                if !triangleOnly {
+                    PRoundAction(label: "Skip", systemImage: PRoundAction.skip, fill: .white.opacity(0.18), ink: .white) { stage = 3 }
+                }
             }
         }
     }
@@ -737,7 +776,7 @@ private struct SoulSky: View {
                                 .frame(width: chosen ? 12 : lit ? 9 : 6, height: chosen ? 12 : lit ? 9 : 6)
                         }.frame(height: 14)
                         if allLabels || chosen || isWeakest {
-                            Text(Self.short[name] ?? name).font(.system(size: 9, weight: isWeakest ? .bold : .medium))
+                            Text(Self.short[name] ?? name).font(.prometheus(9, isWeakest ? .bold : .medium))
                                 .lineLimit(1).foregroundStyle(isWeakest ? Palette.ember : chosen ? gold : .white)
                         } else {
                             Color.clear.frame(height: 11)
@@ -768,7 +807,7 @@ private struct CurvedLabel: View {
             let offset = (Double(i) - Double(characters.count - 1) / 2) * step
             let angle = bottom ? degrees - offset : degrees + offset
             let radians = angle * .pi / 180
-            Text(String(characters[i])).font(.system(size: 9, weight: .bold)).foregroundStyle(color)
+            Text(String(characters[i])).font(.prometheus(9, .bold)).foregroundStyle(color)
                 .rotationEffect(.degrees(bottom ? angle - 90 : angle + 90))
                 .position(x: center.x + cos(radians) * radius, y: center.y + sin(radians) * radius)
         }

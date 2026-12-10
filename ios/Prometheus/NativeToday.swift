@@ -92,8 +92,6 @@ enum TodayPalette {
 struct NativeTodayView: View {
     let log: NativeLog
     @State private var adding = false
-    @State private var eating = false
-    @State private var planningWeek = false
     @State private var planningTomorrow = false
     @State private var forfeit: [String: Any]?
     @State private var editing: AgendaBlock?
@@ -136,7 +134,7 @@ struct NativeTodayView: View {
 
     var body: some View {
         let mins = NativeLog.appMinutes
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.block) {
             header
             weekSpoilRow
             if BodyDate.today == BodyDate.reviewSunday(today),
@@ -146,6 +144,7 @@ struct NativeTodayView: View {
             if ForfeitCard.shows(forfeit) { ForfeitCard(log: log, today: today, entry: $forfeit) }
             if let missed = missedPrompt { doItNow(missed) }
             upNext(mins)
+            untimedBar(mins)
             if mins >= 18 * 60 && !closed { closeCard }
             agenda(mins)
         }
@@ -155,8 +154,6 @@ struct NativeTodayView: View {
         .frame(maxWidth: .infinity)
         .onAppear { if forfeit == nil { forfeit = log.forfeit(for: today) } }
         .sheet(isPresented: $adding) { AgendaEdit(log: log, source: today) }
-        .fullScreenCover(isPresented: $eating) { NavigationStack { NativeFoodView(log: log, startSearching: true, backTitle: "Today") } }
-        .sheet(isPresented: $planningWeek) { WeekFocusView(log: log) }
         .fullScreenCover(isPresented: $planningTomorrow) { PlanTomorrowView(log: log) }
         .sheet(item: $editing) { AgendaEdit(log: log, block: $0, source: today) }
         .onChange(of: acting == nil) { _, closed in
@@ -185,27 +182,26 @@ struct NativeTodayView: View {
                 Spacer()
                 // Plan tomorrow, any time of day; opens tomorrow's plan for editing if there is one.
                 Button { planningTomorrow = true } label: {
-                    Label("Tomorrow", systemImage: "moon.fill").labelStyle(HeaderPillLabel())
-                        .font(.system(size: 13, weight: .bold))
-                        .padding(.horizontal, 13).padding(.vertical, 7)
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.45), lineWidth: 1.5))
+                    Image(systemName: "moon.fill").font(.system(size: 15, weight: .bold))
+                        .frame(width: 40, height: 40)
+                        .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1.5))
                         .foregroundStyle(.white)
                 }
-                .buttonStyle(.plain).frame(minHeight: 44).contentShape(Rectangle())
+                .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 .accessibilityLabel("Plan tomorrow")
                 .accessibilityHint(log.blocks(BodyDate.add(today, days: 1)).isEmpty ? "" : "Tomorrow already has a plan; opens it to edit")
-                Button { planningWeek = true } label: {
-                    Text("+ Week").font(.system(size: 13, weight: .bold)).lineLimit(1).fixedSize()
-                        .padding(.horizontal, 13).padding(.vertical, 7)
+                Button { adding = true } label: {
+                    Text("+ Today").font(.prometheusBodyBold).lineLimit(1).fixedSize()
+                        .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(.white, in: Capsule()).foregroundStyle(Palette.ink)
                 }
                 .buttonStyle(.plain).frame(minHeight: 44).contentShape(Rectangle())
-                .accessibilityLabel("Plan the week")
+                .accessibilityLabel("Add to today")
             }
             weekRow
             heroStrip
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .padding(Spacing.card)
         .background(Palette.ink, in: RoundedRectangle(cornerRadius: 16))
         .foregroundStyle(.white)
     }
@@ -235,7 +231,7 @@ struct NativeTodayView: View {
                         Text(state == "lost" ? "✕" : letters[index]).foregroundStyle(TodayPalette.pastText)
                     }
                 }
-                .font(.system(size: 11, weight: .bold))
+                .font(.prometheus(11, .bold))
                 .frame(maxWidth: .infinity).frame(height: 30)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(date + (state == "won" ? ", won" : state == "lost" ? ", missed" : ""))
@@ -274,9 +270,9 @@ struct NativeTodayView: View {
                 }.frame(width: 20, height: 20)
                 (Text("Hero").bold().foregroundColor(TodayPalette.green) + Text(" · " + name))
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                Text("\(doneDays.filter { $0 }.count) of 7").font(.system(size: 12)).foregroundStyle(TodayPalette.pastText)
+                Text("\(doneDays.filter { $0 }.count) of 7").font(.prometheus(13)).foregroundStyle(.white.opacity(0.7))
             }
-            .font(.system(size: 13, weight: .semibold))
+            .font(.prometheus(13, .semibold))
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(TodayPalette.green.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
             .background(Palette.ink, in: RoundedRectangle(cornerRadius: 10))
@@ -288,16 +284,30 @@ struct NativeTodayView: View {
 
     // MARK: Up next
 
-    @ViewBuilder
-    private func upNext(_ mins: Int) -> some View {
+    /// Never show a block that has already ended as "up next": prefer the next
+    /// live block, then an unscheduled one, then the latest missed block, labelled so.
+    private func nextBlock(_ mins: Int) -> [String: Any]? {
         let open = blocks.filter { $0["done"] as? Bool != true }
         let upcoming = open.first { block in
             guard let start = block["start"] as? Int else { return false }
             return start + (block["len"] as? Int ?? 30) > mins
         }
-        // Never show a block that has already ended as "up next": prefer the next
-        // live block, then an unscheduled one, then the latest missed block, labelled so.
-        let next = upcoming ?? open.first { !($0["start"] is Int) } ?? open.last
+        return upcoming ?? open.first { !($0["start"] is Int) } ?? open.last
+    }
+
+    /// One untimed task at a time, under Up Next. The next one shows once it's done or skipped.
+    @ViewBuilder
+    private func untimedBar(_ mins: Int) -> some View {
+        let shownID = nextBlock(mins).flatMap(AgendaBlock.init)?.id
+        let untimed = blocks.first { block in
+            !(block["start"] is Int) && block["done"] as? Bool != true && AgendaBlock(block)?.id != shownID
+        }
+        if let untimed { blockView(untimed, tall: true).frame(height: 44) }
+    }
+
+    @ViewBuilder
+    private func upNext(_ mins: Int) -> some View {
+        let next = nextBlock(mins)
         if let next, let block = AgendaBlock(next) {
             let pillar = next["pillar"] as? String
             let fill = pillar == "todo" ? Palette.muted : Palette.pillar(pillar)
@@ -309,14 +319,7 @@ struct NativeTodayView: View {
                         FitTitle(text: next["name"] as? String ?? "Block", color: ink)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                Button { toggle(block.id) } label: {
-                    Image(systemName: "checkmark").font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(fill)
-                        .frame(width: 46, height: 46)
-                        .background(.white, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Mark \(next["name"] as? String ?? "block") done")
+                PRoundAction(label: "Mark \(next["name"] as? String ?? "block") done", systemImage: PRoundAction.done) { toggle(block.id) }
             }
             .foregroundStyle(ink)
             .padding(.vertical, 14).padding(.leading, 16).padding(.trailing, 14)
@@ -357,21 +360,24 @@ struct NativeTodayView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("MISSED YESTERDAY’S " + missed.recorded.joined(separator: " AND ").uppercased())
                 .font(.prometheusLabel).opacity(0.85)
-            Text("Do it now: " + missed.task)
-                .font(.prometheusCondensed(26)).textCase(.uppercase)
-                .lineLimit(2).minimumScaleFactor(0.7)
-            HStack(spacing: 8) {
-                Button("Done") { saveMissed(missed.date, recorded: missed.recorded, task: missed.task, done: true) }
-                    .buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
+            HStack(spacing: Spacing.text) {
+                Text("Do it now: " + missed.task)
+                    .font(.prometheusCondensed(26)).textCase(.uppercase)
+                    .lineLimit(2).minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                PRoundAction(label: "Done", systemImage: PRoundAction.done, fill: .white, ink: Palette.ink) {
+                    saveMissed(missed.date, recorded: missed.recorded, task: missed.task, done: true)
+                }
                 if let next = missed.alternative {
-                    Button("Swap") { saveMissed(missed.date, recorded: missed.recorded, task: next, done: false) }
-                        .buttonStyle(PrometheusPill(fill: .white.opacity(0.18), ink: .white))
+                    PRoundAction(label: "Skip, show another task", systemImage: PRoundAction.skip, fill: .white.opacity(0.18), ink: .white) {
+                        saveMissed(missed.date, recorded: missed.recorded, task: next, done: false)
+                    }
                 }
             }
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 14).padding(.horizontal, 16)
+        .padding(Spacing.card)
         .onAppear {
             // First showing: pick the task at random and keep it, as the web app does.
             if (log.root["withholds"] as? [String: Any])?[missed.date] == nil {
@@ -390,7 +396,7 @@ struct NativeTodayView: View {
                     Text("Close the day").font(.prometheusCondensed(26)).textCase(.uppercase)
                 }
                 Spacer()
-                Text("›").font(.system(size: 28))
+                Text("›").font(.prometheus(28))
             }
             .foregroundStyle(.white)
             .padding(.vertical, 14).padding(.horizontal, 16)
@@ -404,37 +410,18 @@ struct NativeTodayView: View {
 
     private func agenda(_ mins: Int) -> some View {
         let timed = blocks.filter { $0["start"] is Int }
-        let unscheduled = blocks.filter { !($0["start"] is Int) }
         let starts = timed.compactMap { $0["start"] as? Int }
         let ends = timed.compactMap { b in (b["start"] as? Int).map { $0 + (b["len"] as? Int ?? 30) } }
         let first = ([7 * 60, mins - 60] + starts).min() ?? 420
         let last = ([22 * 60, mins + 60] + ends).max() ?? 1320
         let h0 = max(0, first / 60), h1 = min(28, (last + 59) / 60)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("TODAY").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.muted)
-                Spacer()
-                // Log food straight from Today; it opens the food search for the current meal.
-                Button { eating = true } label: {
-                    Label("Food", systemImage: "fork.knife").font(.system(size: 14, weight: .bold))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(Palette.stone.opacity(0.6), in: Capsule()).foregroundStyle(Palette.ink)
-                }.buttonStyle(.plain).frame(minHeight: 44).contentShape(Rectangle()).accessibilityLabel("Log food")
-                Button { adding = true } label: {
-                    Text("+ Today").font(.system(size: 14, weight: .bold))
-                        .padding(.horizontal, 16).padding(.vertical, 8)
-                        .background(Palette.ink, in: Capsule()).foregroundStyle(.white)
-                }.buttonStyle(.plain).frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .padding(.horizontal, 2).padding(.bottom, 2)
-            if !unscheduled.isEmpty {
-                Text("NOT YET").font(.prometheusLabel).foregroundStyle(Palette.muted).padding(.bottom, 4)
-                VStack(spacing: 4) {
-                    ForEach(Array(unscheduled.enumerated()), id: \.offset) { _, block in
-                        blockView(block).frame(height: 30)
-                    }
-                }.padding(.bottom, 6)
-            }
+            Text("TODAY").font(.prometheusHeading).foregroundStyle(.white)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, Spacing.card).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.ink)
+                .padding(.horizontal, -12)
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     ZStack(alignment: .top) {
@@ -452,9 +439,10 @@ struct NativeTodayView: View {
             }
             .padding(.horizontal, -12)
         }
-        .padding(.horizontal, 12).padding(.top, 12)
+        .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Palette.paper, in: UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20))
+        .background(Palette.paper)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20))
         .padding(.horizontal, -4)
         .ignoresSafeArea(edges: .bottom)
     }
@@ -470,7 +458,7 @@ struct NativeTodayView: View {
                     ZStack(alignment: .topLeading) {
                         Rectangle().fill(TodayPalette.rule).frame(height: 1)
                         Text(TodayFormat.hour(hour))
-                            .font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.muted)
+                            .font(.prometheus(12, .bold)).foregroundStyle(Palette.muted)
                             .padding(.trailing, 4).background(Palette.paper)
                             .offset(y: -8)
                     }
@@ -528,7 +516,7 @@ struct NativeTodayView: View {
         return result
     }
 
-    private func blockView(_ block: [String: Any]) -> some View {
+    private func blockView(_ block: [String: Any], tall: Bool = false) -> some View {
         let done = block["done"] as? Bool == true
         let pillar = block["pillar"] as? String
         let len = block["len"] as? Int ?? 30
@@ -537,13 +525,13 @@ struct NativeTodayView: View {
         return Button {
             acting = AgendaBlock(block)
         } label: {
-            HStack(alignment: len < 30 ? .center : .top, spacing: 6) {
-                Text(name).font(.system(size: len < 30 ? 12 : 14, weight: .bold))
+            HStack(alignment: tall || len < 30 ? .center : .top, spacing: 6) {
+                Text(name).font(tall ? .prometheusBodyBold : .prometheus(TypeScale.small, .bold))
                     .strikethrough(done).lineLimit(1)
                 Spacer(minLength: 0)
-                Text(TodayFormat.length(len)).font(.system(size: 11)).strikethrough(done).opacity(0.8).lineLimit(1)
+                Text(TodayFormat.length(len)).font(tall ? .prometheusBody : .prometheusCaption).strikethrough(done).opacity(0.8).lineLimit(1)
             }
-            .padding(.horizontal, 10).padding(.vertical, len < 30 ? 2 : 6)
+            .padding(.horizontal, tall ? 14 : 10).padding(.vertical, tall ? 0 : len < 30 ? 2 : 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .foregroundStyle(pillar == "soul" && !done ? Palette.ink : .white)
             .background(fill, in: RoundedRectangle(cornerRadius: 10))
@@ -635,7 +623,7 @@ private struct FitTitle: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
-        label.numberOfLines = 0
+        label.numberOfLines = 2
         label.clipsToBounds = false
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -649,9 +637,10 @@ private struct FitTitle: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView label: UILabel, context: Context) -> CGSize? {
         let width = max(1, proposal.width ?? 300)
-        var size: CGFloat = 46
+        // Big (56) by default; shrinks like minimumScaleFactor until the title fits in two lines.
+        var size: CGFloat = TypeScale.big
         var string = attributed(size)
-        while size > 30, height(string, width) > size * 0.9 * 2 + 4 {
+        while size > 20, height(string, width) > size * 0.9 * 2 + 4 {
             size -= 2
             string = attributed(size)
         }
@@ -765,70 +754,3 @@ struct BlockActions: View {
     static func isFixed(_ block: [String: Any]) -> Bool { PlanMath.isFixed(block) }
 }
 
-// MARK: This Week (weekly focus)
-
-struct WeekFocusView: View {
-    @Environment(\.dismiss) private var dismiss
-    let log: NativeLog
-    @State private var picked: [String: [String]] = [:]
-
-    static let areas: [(pillar: String, items: [String])] = [
-        ("mind", ["Chinese", "Reading", "Writing", "Classwork", "Research", "Skills", "Music", "Film",
-                  "Visual art", "Building", "Cooking", "Meditation", "Journaling", "Social", "Planning"]),
-        ("body", ["Strength", "Run", "Bike", "Swim", "Row / HIIT", "Sport", "Stretch", "Mobility", "Walk", "Sleep"]),
-        ("soul", ["Order", "Purpose", "Blessing others", "Discipline", "Courage", "Decisive action",
-                  "Learning", "Self-awareness", "Mastery", "Connection", "Presence", "Creativity"]),
-    ]
-
-    private var monday: String { BodyDate.week(BodyDate.today)[0] }
-
-    var body: some View {
-        PSheet(kicker: "Week of \(TodayFormat.headDate(monday))", title: "This week", background: Palette.bone) {
-            ForEach(Self.areas, id: \.pillar) { area in
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(area.pillar.uppercased()).font(.prometheusLabel).tracking(0.9)
-                        .foregroundStyle(area.pillar == "soul" ? Color(hex: "#B07A00") : Palette.pillar(area.pillar))
-                    PFlow(spacing: 8) {
-                        ForEach(area.items, id: \.self) { item in
-                            let on = picked[area.pillar, default: []].contains(item)
-                            PPill(title: item, on: on, color: Palette.pillar(area.pillar),
-                                  onInk: area.pillar == "soul" ? Palette.ink : .white) {
-                                var list = picked[area.pillar, default: []]
-                                if let index = list.firstIndex(of: item) { list.remove(at: index) } else { list.append(item) }
-                                picked[area.pillar] = list
-                            }
-                        }
-                    }
-                }
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.paper, in: RoundedRectangle(cornerRadius: 16))
-            }
-        } footer: {
-            PPrimaryButton(title: "Save") { save() }
-        }
-        .onAppear {
-            let all = log.root["weekFocus"] as? [String: [String: [String]]] ?? [:]
-            picked = all[monday] ?? [:]
-        }
-    }
-
-    private func save() {
-        let week = monday, value = picked
-        if log.update({ root in
-            var all = root["weekFocus"] as? [String: Any] ?? [:]
-            all[week] = value
-            root["weekFocus"] = all
-        }) { dismiss() }
-    }
-}
-
-/// Icon + title for the small header pills: one line, never wraps.
-private struct HeaderPillLabel: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) {
-            configuration.icon.font(.system(size: 11, weight: .bold))
-            configuration.title.lineLimit(1)
-        }
-        .fixedSize()
-    }
-}
