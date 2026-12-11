@@ -599,15 +599,31 @@ struct TrainingSchedule: View {
                                 Button("Swap dates") { selected = index }
                             }
                         } label: {
-                            VStack(alignment: .leading) {
-                                Text(session.name)
-                                Text(dates[index] + (saved.contains(index) ? " · Done" : "")).font(.prometheusCaption).foregroundStyle(.secondary)
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(session.name)
+                                    Text(dates[index] + (saved.contains(index) ? " · Done" : "")).font(.prometheusCaption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                // Send this session to the task stack, to drop into a day later.
+                                Button {
+                                    let minutes: Int
+                                    if case .lift = session { minutes = 60 } else { minutes = 30 }
+                                    log.addToStack(session.name, pillar: "body", source: .workout(session: index), minutes: minutes)
+                                } label: {
+                                    Image(systemName: "plus").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                                        .frame(width: 32, height: 32).background(Palette.ink, in: Circle())
+                                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Add \(session.name) to stack")
                             }
                         }
                     }
                 }
             }
             .navigationTitle("Body plan")
+            .stackToast()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .sheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
                 NavigationStack {
