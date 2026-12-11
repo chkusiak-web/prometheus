@@ -91,10 +91,11 @@ enum PlanMath {
         }
     }
 
-    /// Moves `id` to start at `minute` (snapped). Dropped inside another block, it goes after it;
+    /// Moves `id` to start at `minute` (snapped). Calendar events don't move; a done block may be
+    /// moved itself, though it still stays put when others cascade. Dropped inside another block, it goes after it;
     /// it skips past pinned blocks; later blocks it now overlaps cascade down.
     static func move(_ blocks: inout [[String: Any]], id: String, to minute: Int) {
-        guard let i = blocks.firstIndex(where: { Self.id($0) == id }), !isPinned(blocks[i]) else { return }
+        guard let i = blocks.firstIndex(where: { Self.id($0) == id }), !isFixed(blocks[i]) else { return }
         let len = length(blocks[i])
         var at = min(max(0, snap(minute)), lastMinute - len)
         for _ in 0..<4 {
@@ -108,9 +109,9 @@ enum PlanMath {
         blocks = sorted(blocks)
     }
 
-    /// Sets the length of `id` (snapped, 15 min to 6 h, never into a pinned block) and cascades.
+    /// Sets the length of `id` (any block but a calendar event; snapped, 15 min to 6 h, never into a pinned block) and cascades.
     static func resize(_ blocks: inout [[String: Any]], id: String, to minutes: Int) {
-        guard let i = blocks.firstIndex(where: { Self.id($0) == id }), !isPinned(blocks[i]) else { return }
+        guard let i = blocks.firstIndex(where: { Self.id($0) == id }), !isFixed(blocks[i]) else { return }
         var len = min(maxLength, max(minLength, snap(minutes)))
         if let s = start(blocks[i]) {
             let wall = blocks.filter { isPinned($0) && Self.id($0) != id }

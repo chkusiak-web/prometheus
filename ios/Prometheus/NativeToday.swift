@@ -96,6 +96,10 @@ struct NativeTodayView: View {
     @State private var forfeit: [String: Any]?
     @State private var editing: AgendaBlock?
     @State private var acting: AgendaBlock?
+    @State private var dragging: (id: String, start: Int)?
+    @State private var resizing: (id: String, length: Int)?
+    @State private var snaps = 0
+    @State private var lifts = 0
     @State private var pendingEdit: AgendaBlock?
     @State private var swipe: CGFloat = 0
     @State private var closing = false
@@ -163,10 +167,13 @@ struct NativeTodayView: View {
         .fullScreenCover(isPresented: $closing) { CloseDayView(log: log) }
         .sheet(item: $acting) { block in
             BlockActions(block: block, done: { toggle(block.id) }, edit: { pendingEdit = block },
-                         change: { change in log.updateBlocks(today) { change(&$0) } })
+                         change: { change in log.updateBlocks(today) { change(&$0) } },
+                         move: { day, minute in moveBlock(block.id, to: day, at: minute) })
         }
         .overlay { if wonMoment { wonOverlay } }
         .sensoryFeedback(.success, trigger: completions)
+        .sensoryFeedback(.selection, trigger: snaps)
+        .sensoryFeedback(.impact(weight: .medium), trigger: lifts)
         .sensoryFeedback(trigger: wonMoment) { _, now in now ? .impact(weight: .heavy, intensity: 1) : nil }
     }
 
@@ -450,7 +457,15 @@ struct NativeTodayView: View {
     private func timeline(_ timed: [[String: Any]], mins: Int, h0: Int, h1: Int) -> some View {
         let hourHeight = Self.hourHeight
         let y = { (m: Int) -> CGFloat in CGFloat(m - h0 * 60) / 60 * hourHeight }
-        let placed = Self.lanes(timed)
+        // While a block is being dragged or resized, lay it out where it would land.
+        let live = timed.map { block -> [String: Any] in
+            var block = block
+            if let dragging, PlanMath.id(block) == dragging.id { block["start"] = dragging.start }
+            if let resizing, PlanMath.id(block) == resizing.id { block["len"] = resizing.length }
+            return block
+        }
+        let placed = Self.lanes(live)
+        let range = h0 * 60 ... h1 * 60
         return GeometryReader { geo in
             let width = geo.size.width - 24
             ZStack(alignment: .topLeading) {
@@ -470,10 +485,22 @@ struct NativeTodayView: View {
                     let len = item.block["len"] as? Int ?? 30
                     let lane = CGFloat(item.lane), of = CGFloat(item.of)
                     let column = (width - 40) / of
+                    let id = PlanMath.id(item.block) ?? ""
+                    let lifted = dragging?.id == id || resizing?.id == id
                     blockView(item.block)
                         .frame(width: column - (item.of > 1 ? 4 : 0),
                                height: max(22, CGFloat(len) / 60 * hourHeight - 3))
+                        .overlay(alignment: .bottom) {
+                            if !PlanMath.isFixed(item.block), let original = timed.first(where: { PlanMath.id($0) == id }) {
+                                resizeGrip(id: id, length: PlanMath.length(original))
+                            }
+                        }
+                        .scaleEffect(lifted ? 1.02 : 1)
+                        .shadow(color: .black.opacity(lifted ? 0.35 : 0), radius: 8, y: 4)
+                        .gesture(PlanMath.isFixed(item.block) ? nil
+                                 : moveGesture(timed.first { PlanMath.id($0) == id } ?? item.block, range: range))
                         .offset(x: 40 + column * lane, y: y(start) + 1.5)
+                        .zIndex(lifted ? 1 : 0)
                 }
                 if mins >= h0 * 60 && mins <= h1 * 60 {
                     HStack(spacing: 0) {
@@ -488,6 +515,7 @@ struct NativeTodayView: View {
             }
             .padding(.horizontal, 12)
         }
+        .coordinateSpace(name: "agenda")
         .frame(height: CGFloat(h1 - h0) * hourHeight)
     }
 
@@ -522,38 +550,97 @@ struct NativeTodayView: View {
         let len = block["len"] as? Int ?? 30
         let name = block["name"] as? String ?? "Block"
         let fill = done ? Color(hex: "#77716A") : pillar == "todo" ? Palette.muted : Palette.pillar(pillar)
-        return Button {
-            acting = AgendaBlock(block)
-        } label: {
-            HStack(alignment: tall || len < 30 ? .center : .top, spacing: 6) {
-                Text(name).font(tall ? .prometheusBodyBold : .prometheus(TypeScale.small, .bold))
-                    .strikethrough(done).lineLimit(1)
-                Spacer(minLength: 0)
-                Text(TodayFormat.length(len)).font(tall ? .prometheusBody : .prometheusCaption).strikethrough(done).opacity(0.8).lineLimit(1)
-            }
-            .padding(.horizontal, tall ? 14 : 10).padding(.vertical, tall ? 0 : len < 30 ? 2 : 6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .foregroundStyle(pillar == "soul" && !done ? Palette.ink : .white)
-            .background(fill, in: RoundedRectangle(cornerRadius: 10))
-            .opacity(done ? 0.45 : 1)
+        return HStack(alignment: tall || len < 30 ? .center : .top, spacing: 6) {
+            Text(name).font(tall ? .prometheusBodyBold : .prometheus(TypeScale.small, .bold))
+                .strikethrough(done).lineLimit(1)
+            Spacer(minLength: 0)
+            Text(TodayFormat.length(len)).font(tall ? .prometheusBody : .prometheusCaption).strikethrough(done).opacity(0.8).lineLimit(1)
         }
-        .buttonStyle(.plain)
-        .contextMenu {
+        .padding(.horizontal, tall ? 14 : 10).padding(.vertical, tall ? 0 : len < 30 ? 2 : 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: tall ? .leading : .topLeading)
+        .foregroundStyle(pillar == "soul" && !done ? Palette.ink : .white)
+        .background(fill, in: RoundedRectangle(cornerRadius: 10))
+        .opacity(done ? 0.45 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onTapGesture { acting = AgendaBlock(block) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(PlanMath.isFixed(block) ? "" : "Opens the block. Touch and hold to drag it.")
+        .accessibilityActions {
             if let item = AgendaBlock(block) {
-                Button(done ? "Mark not done" : "Done", systemImage: "checkmark") { toggle(item.id) }
-                Button("Move 30 min later", systemImage: "arrow.down") {
-                    log.updateBlocks(today) { BlockActions.shift(item.id, by: 30, in: &$0) }
+                Button(done ? "Mark not done" : "Done") { toggle(item.id) }
+                if !PlanMath.isFixed(block) {
+                    Button("15 minutes later") { log.updateBlocks(today) { PlanMath.move(&$0, id: item.id, to: (block["start"] as? Int ?? 0) + 15) } }
+                    Button("15 minutes earlier") { log.updateBlocks(today) { PlanMath.move(&$0, id: item.id, to: (block["start"] as? Int ?? 0) - 15) } }
                 }
-                Button("Extend 15 min", systemImage: "arrow.up.and.down") {
-                    log.updateBlocks(today) { BlockActions.extend(item.id, by: 15, in: &$0) }
-                }
-                Button("Edit", systemImage: "pencil") { editing = item }
-                Button("Delete", systemImage: "trash", role: .destructive) {
-                    log.updateBlocks(today) { $0.removeAll { $0["id"] as? String == item.id } }
-                }
+                Button("Extend 15 minutes") { log.updateBlocks(today) { BlockActions.extend(item.id, by: 15, in: &$0) } }
+                Button("Edit") { editing = item }
             }
         }
         .accessibilityLabel("\(name), \((block["start"] as? Int).map(TodayFormat.time) ?? "not yet"), \(TodayFormat.length(len))\(done ? ", done" : "")")
+    }
+
+    // MARK: Dragging
+
+    /// Touch and hold, then drag: the block lifts and moves in 15-minute steps with a tick per step.
+    /// The hold keeps an ordinary swipe scrolling the timeline (same gesture as Plan tomorrow).
+    private func moveGesture(_ block: [String: Any], range: ClosedRange<Int>) -> some Gesture {
+        let id = PlanMath.id(block) ?? ""
+        let origin = PlanMath.start(block) ?? 0
+        let length = PlanMath.length(block)
+        return LongPressGesture(minimumDuration: 0.3)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("agenda")))
+            .onChanged { value in
+                guard case .second(true, let drag) = value else { return }
+                if dragging == nil { dragging = (id, origin); lifts += 1 }
+                guard let drag else { return }
+                let minutes = Double(drag.translation.height / Self.hourHeight * 60)
+                let next = PlanMath.dragStart(from: origin, movedBy: minutes, length: length, in: range)
+                if dragging?.start != next { dragging = (id, next); snaps += 1 }
+            }
+            .onEnded { _ in
+                guard let dragging, dragging.id == id else { return }
+                let to = dragging.start
+                self.dragging = nil
+                if to != origin { log.updateBlocks(today) { PlanMath.move(&$0, id: id, to: to) } }
+            }
+    }
+
+    /// The grip on a block's bottom edge: drag to change its length in 15-minute steps.
+    private func resizeGrip(id: String, length: Int) -> some View {
+        Capsule().fill(.white.opacity(0.6)).frame(width: 26, height: 4)
+            .frame(width: 64, height: 16).contentShape(Rectangle())
+            .offset(y: 4)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .named("agenda"))
+                    .onChanged { value in
+                        if resizing == nil { lifts += 1 }
+                        let next = PlanMath.dragLength(from: length, movedBy: Double(value.translation.height / Self.hourHeight * 60))
+                        if resizing?.length != next { resizing = (id, next); snaps += 1 }
+                    }
+                    .onEnded { _ in
+                        guard let resizing, resizing.id == id else { return }
+                        let to = resizing.length
+                        self.resizing = nil
+                        if to != length { log.updateBlocks(today) { PlanMath.resize(&$0, id: id, to: to) } }
+                    }
+            )
+            .accessibilityHidden(true)
+    }
+
+    /// Move a block to a start time, today or on another day. Later blocks cascade; on another
+    /// day it arrives not done.
+    private func moveBlock(_ id: String, to day: String, at minute: Int) {
+        if day == today {
+            log.updateBlocks(today) { PlanMath.move(&$0, id: id, to: minute) }
+            return
+        }
+        guard var block = blocks.first(where: { PlanMath.id($0) == id }) else { return }
+        block["start"] = minute
+        block["done"] = false
+        block["doneAt"] = nil
+        log.updateBlocks(today) { $0.removeAll { PlanMath.id($0) == id } }
+        log.updateBlocks(day) { $0.append(block); PlanMath.move(&$0, id: id, to: minute) }
     }
 
     // MARK: Actions
@@ -667,14 +754,17 @@ private struct FitTitle: UIViewRepresentable {
 }
 
 
-/// Paper action sheet for a timeline block: Done, Move, Extend, Duplicate, Edit, Delete.
+/// Paper action sheet for a timeline block: Done, then Move, Extend, Edit, Delete.
 struct BlockActions: View {
     @Environment(\.dismiss) private var dismiss
     let block: AgendaBlock
     let done: () -> Void
     let edit: () -> Void
     let change: ((inout [[String: Any]]) -> Void) -> Void
+    /// Moves the block to a day (a date key) and a start minute.
+    let move: (String, Int) -> Void
     @State private var confirmDelete = false
+    @State private var moving = false
 
     var body: some View {
         let isDone = block.raw["done"] as? Bool == true
@@ -683,54 +773,44 @@ struct BlockActions: View {
         let pillar = block.raw["pillar"] as? String
         let kicker = [start.map { TodayFormat.time($0) + "–" + TodayFormat.time($0 + len) } ?? "Not yet timed",
                       TodayFormat.length(len), pillar == "todo" ? "To-do" : (pillar ?? "").capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
-        PSheet(kicker: kicker, title: block.raw["name"] as? String ?? "Block", detents: [.height(560), .large]) {
-            PPrimaryButton(title: isDone ? "Mark not done" : "Done",
-                           fill: isDone ? Palette.charcoal : pillar == "todo" ? Palette.muted : Palette.pillar(pillar),
-                           ink: pillar == "soul" && !isDone ? Palette.ink : .white) { done(); dismiss() }
-            VStack(spacing: 6) {
-                if start != nil {
-                    row("Move", meta: "30 min later", icon: "arrow.down") { BlockActions.shift(block.id, by: 30, in: &$0) }
-                    row("Move earlier", meta: "30 min earlier", icon: "arrow.up") { BlockActions.shift(block.id, by: -30, in: &$0) }
-                }
-                row("Extend", meta: "Add 15 min", icon: "plus") { BlockActions.extend(block.id, by: 15, in: &$0) }
-                row("Duplicate", meta: "Right after this one", icon: "plus.square.on.square") { blocks in
-                    guard let i = blocks.firstIndex(where: { $0["id"] as? String == block.id }) else { return }
-                    var copy = blocks[i]
-                    copy["id"] = UUID().uuidString
-                    copy["done"] = false
-                    copy["doneAt"] = nil
-                    if let start = copy["start"] as? Int { copy["start"] = min(1680 - len, start + len) }
-                    blocks.insert(copy, at: i + 1)
-                }
-                PRow(title: "Edit", meta: "Name, time, length") {
-                    PRoundAction(label: "Edit", systemImage: "pencil") { edit(); dismiss() }
-                }
-                PRow(title: confirmDelete ? "Tap again to delete" : "Delete", meta: "Removes it from today",
-                     fill: Palette.ember.opacity(confirmDelete ? 0.22 : 0.10)) {
-                    PRoundAction(label: "Delete", systemImage: "trash", fill: Palette.ember) {
-                        if confirmDelete {
-                            change { $0.removeAll { $0["id"] as? String == block.id } }
-                            dismiss()
-                        } else { confirmDelete = true }
+        PSheet(kicker: kicker, title: block.raw["name"] as? String ?? "Block", detents: [.height(430), .large]) {
+            if moving {
+                BlockMovePicker(start: start ?? NativeLog.appMinutes, length: len) { day, minute in
+                    move(day, minute); dismiss()
+                } cancel: { moving = false }
+            } else {
+                PPrimaryButton(title: isDone ? "Mark not done" : "Done",
+                               fill: isDone ? Palette.charcoal : pillar == "todo" ? Palette.muted : Palette.pillar(pillar),
+                               ink: pillar == "soul" && !isDone ? Palette.ink : .white) { done(); dismiss() }
+                VStack(spacing: 6) {
+                    if !PlanMath.isFixed(block.raw) {
+                        PRow(title: "Move") {
+                            PRoundAction(label: "Move", systemImage: "clock.arrow.circlepath") { moving = true }
+                        }
                     }
+                    PRow(title: "Extend") {
+                        PRoundAction(label: "Extend 15 minutes", systemImage: "plus") {
+                            change { BlockActions.extend(block.id, by: 15, in: &$0) }; dismiss()
+                        }
+                    }
+                    PRow(title: "Edit") {
+                        PRoundAction(label: "Edit", systemImage: "pencil") { edit(); dismiss() }
+                    }
+                    PRow(title: confirmDelete ? "Tap again to delete" : "Delete",
+                         fill: Palette.ember.opacity(confirmDelete ? 0.22 : 0.10)) {
+                        PRoundAction(label: "Delete", systemImage: "trash", fill: Palette.ember) {
+                            if confirmDelete {
+                                change { $0.removeAll { $0["id"] as? String == block.id } }
+                                dismiss()
+                            } else { confirmDelete = true }
+                        }
+                    }
+                    .foregroundStyle(Palette.ember)
                 }
-                .foregroundStyle(Palette.ember)
             }
         }
+        .animation(.smooth(duration: 0.2), value: moving)
         .sensoryFeedback(.warning, trigger: confirmDelete)
-    }
-
-    private func row(_ title: String, meta: String, icon: String, _ apply: @escaping (inout [[String: Any]]) -> Void) -> some View {
-        PRow(title: title, meta: meta) {
-            PRoundAction(label: title, systemImage: icon) { change(apply); dismiss() }
-        }
-    }
-
-    static func shift(_ id: String, by minutes: Int, in blocks: inout [[String: Any]]) {
-        guard let i = blocks.firstIndex(where: { $0["id"] as? String == id }), let start = blocks[i]["start"] as? Int else { return }
-        let len = blocks[i]["len"] as? Int ?? 30
-        blocks[i]["start"] = min(1680 - len, max(0, start + minutes))
-        blocks.sort { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
     }
 
     /// Extend, then push later blocks it now overlaps, in a cascade (as on the web).
@@ -754,3 +834,61 @@ struct BlockActions: View {
     static func isFixed(_ block: [String: Any]) -> Bool { PlanMath.isFixed(block) }
 }
 
+
+/// Move a block: pick the day (today, tomorrow or a date) and a start time in 15-minute steps.
+struct BlockMovePicker: View {
+    let length: Int
+    let apply: (String, Int) -> Void
+    let cancel: () -> Void
+    @State private var day = 0
+    @State private var date = Date()
+    @State private var minute: Int
+
+    init(start: Int, length: Int, apply: @escaping (String, Int) -> Void, cancel: @escaping () -> Void) {
+        self.length = length
+        self.apply = apply
+        self.cancel = cancel
+        _minute = State(initialValue: min(PlanMath.lastMinute - length, max(5 * 60, PlanMath.snap(start))))
+    }
+
+    private var target: String {
+        let today = BodyDate.today
+        switch day {
+        case 0: return today
+        case 1: return BodyDate.add(today, days: 1)
+        default: return BodyDate.key(date)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: Spacing.block) {
+            Picker("Day", selection: $day) {
+                Text("Today").tag(0)
+                Text("Tomorrow").tag(1)
+                Text("Date").tag(2)
+            }
+            .pickerStyle(.segmented)
+            if day == 2 {
+                DatePicker("Date", selection: $date, in: Date()..., displayedComponents: .date)
+                    .font(.prometheusBodyBold)
+            }
+            Picker("Start", selection: $minute) {
+                ForEach(Array(stride(from: 5 * 60, through: PlanMath.lastMinute - length, by: PlanMath.step)), id: \.self) { m in
+                    Text(TodayFormat.time(m)).tag(m)
+                }
+            }
+            .pickerStyle(.wheel)
+            .frame(height: day == 2 ? 120 : 150)
+            .clipped()
+            HStack(spacing: 8) {
+                Button("Cancel", action: cancel)
+                    .font(.prometheusBodyBold).foregroundStyle(Palette.ink)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(Palette.bone, in: Capsule())
+                    .buttonStyle(.plain)
+                PPrimaryButton(title: "Move") { apply(target, minute) }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: minute)
+    }
+}
