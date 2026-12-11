@@ -29,6 +29,8 @@ struct BackupSnapshot {
         else { throw BackupError.invalid }
         let moods = try Self.read("checkins", from: root, fallback: [[String: Any]]())
         let hero = try Self.read("hero", from: root, fallback: [String: [String: Any]]())
+        let stack = try Self.read(TaskStack.key, from: root, fallback: [[String: Any]]())
+        guard stack.allSatisfy({ $0["id"] is String && $0["label"] is String }) else { throw BackupError.invalid }
         self.data = data
         counts = [
             ("Agenda days", days.count),
@@ -40,6 +42,7 @@ struct BackupSnapshot {
             ("Sunday reviews", reviews.count),
             ("Mind check-ins", moods.count),
             ("Hero weeks", hero.count),
+            ("Stack tasks", stack.count),
             ("Journal pages", days.values.filter { ($0["journal"] as? String).map { !$0.isEmpty } ?? false }.count),
         ]
     }

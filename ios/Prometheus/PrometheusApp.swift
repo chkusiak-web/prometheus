@@ -92,6 +92,7 @@ private struct PrometheusRootView: View {
             }
             .foregroundStyle(Palette.ink)
             .background(Palette.bone.ignoresSafeArea())
+            .stackToast(bottom: 64)
             .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
             .toolbar(.hidden, for: .navigationBar)
             .id(appDay)

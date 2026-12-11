@@ -147,7 +147,7 @@ struct NativeHeroView: View {
                 Button { edit(item) } label: {
                     PRow(title: item["name"] as? String ?? "Goal",
                          meta: TodayFormat.length(minutes) + " · " + (frequency >= 7 ? "Daily" : "\(frequency)×/wk")) {
-                        PRoundAction(label: "Plan \(item["name"] as? String ?? "goal") today", systemImage: "plus") { planGoal(item) }
+                        StackAddButton(label: item["name"] as? String ?? "goal") { stackGoal(item) }
                     }
                 }.buttonStyle(.plain)
             }
@@ -167,6 +167,7 @@ struct NativeHeroView: View {
                 .contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
+        .stackToast()
     }
 
     private func scores(for dates: [String]) -> (mind: Double, body: Double, soul: Double, hero: Double) {
@@ -310,10 +311,10 @@ struct NativeHeroView: View {
         goalTarget = GoalTarget(index: goal.map { item in goals.firstIndex { ($0 as NSDictionary) == (item as NSDictionary) } ?? -1 })
     }
 
-    private func planGoal(_ item: [String: Any]) {
+    private func stackGoal(_ item: [String: Any]) {
         guard let name = item["name"] as? String, let id = item["id"] as? String else { return }
-        log.addHabit(name: name, pillar: item["pillar"] as? String ?? "body", minutes: item["len"] as? Int ?? 30,
-                     tag: "goalId", value: id, done: false)
+        log.addToStack(name, pillar: item["pillar"] as? String ?? "body", source: .goal(id: id),
+                       minutes: item["len"] as? Int ?? 30)
     }
 }
 
