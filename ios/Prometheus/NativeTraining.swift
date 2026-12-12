@@ -1,66 +1,5 @@
 import Foundation
 
-struct ExerciseKind {
-    var weighted: Bool
-    var timed = false
-    var distance = false
-    var unit: String { timed ? "sec" : distance ? "m" : "reps" }
-}
-
-struct LiftPrescription {
-    let name: String
-    var count: Int
-    var minimum: Int
-    var maximum: Int
-    var perSide: Bool
-    var timed: Bool
-
-    init(_ name: String, _ count: Int, _ minimum: Int, _ maximum: Int, perSide: Bool = false, timed: Bool = false) {
-        self.name = name
-        self.count = count
-        self.minimum = minimum
-        self.maximum = maximum
-        self.perSide = perSide
-        self.timed = timed
-    }
-}
-
-enum TrainingDay {
-    case lift(String, [LiftPrescription])
-    case recovery(String, String)
-    var name: String {
-        switch self {
-        case .lift(let name, _), .recovery(let name, _): name
-        }
-    }
-}
-
-struct NativeSet: Codable {
-    var w: Double
-    var r: Int
-    var done = false
-}
-
-struct NativeExercise: Codable {
-    var name: String
-    var sets: [NativeSet]
-    var restSeconds: Int?
-    var perSide: Bool?
-    var targetRange: [Int]?
-}
-
-struct NativeRun: Codable {
-    var id: String
-    var name: String
-    var day: String
-    var startedAt: Double
-    var endedAt: Double?
-    var ex: [NativeExercise]
-    var cur: Int
-    var bodySession: Int?
-    var restUntil: Double?
-}
-
 enum NativeTraining {
     static let muscles: [String: [String]] = [
         "Bench press": ["Chest", "Triceps", "Shoulders"],
@@ -152,6 +91,15 @@ enum NativeTraining {
         "Seated calf raise": ["Calves"],
         "Single-leg calf raise": ["Calves"],
         "Jump rope": ["Calves", "Shins"],
+        "Treadmill": ["Quads", "Calves", "Glutes"],
+        "Elliptical": ["Quads", "Glutes", "Calves"],
+        "Bike": ["Quads", "Calves"],
+        "Rower": ["Upper back", "Lats", "Quads"],
+        "Stair climber": ["Glutes", "Quads", "Calves"],
+        "Walk": ["Calves", "Quads"],
+        "Run": ["Quads", "Calves", "Hamstrings"],
+        "Swim": ["Lats", "Shoulders", "Upper back"],
+        "Intervals": ["Quads", "Abs"],
         "Tibialis raise": ["Shins"],
         "Toe walk": ["Shins", "Calves"],
         "Plank": ["Abs", "Obliques", "Shoulders"],
@@ -238,6 +186,11 @@ enum NativeTraining {
     }
 
     static func exercise(_ lift: LiftPrescription, prior: [NativeRun]) -> NativeExercise {
+        if let cardio = library[lift.name]?.cardio {
+            let last = prior.reversed().lazy.flatMap(\.ex).first { $0.name == lift.name && $0.cardio == true }
+            let start = Cardio.sets(cardio, last: last)
+            return NativeExercise(name: lift.name, sets: start.sets, restSeconds: start.rest, cardio: true)
+        }
         let start = progression(lift, prior: prior)
         return NativeExercise(name: lift.name, sets: Array(repeating: NativeSet(w: start.w, r: start.r), count: lift.count),
                               restSeconds: lift.count >= 3 ? 90 : 60, perSide: lift.perSide,
