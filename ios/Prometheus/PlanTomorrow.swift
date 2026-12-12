@@ -28,6 +28,9 @@ struct PlanTomorrowView: View {
     @State private var dragging: (id: String, start: Int)?
     @State private var resizing: (id: String, length: Int)?
     @State private var snaps = 0
+    /// Where the timeline's content and its visible panel sit on screen, for dropping stack pills.
+    @State private var timelineFrame: CGRect = .zero
+    @State private var planFrame: CGRect = .zero
     @State private var lifts = 0
 
     private static let firstHour = 7, lastHour = 23, hourHeight: CGFloat = 64
@@ -99,8 +102,10 @@ struct PlanTomorrowView: View {
                             "trait": quest.trait, "len": 15, "done": false])
         }
         let carry = carry, bumped = bumped
+        let placedIDs = Set(planned.compactMap(PlanMath.id))
         if log.update({ root in
             beforeSave?(&root)
+            root[TaskStack.key] = TaskStack.items(root).filter { !placedIDs.contains(TaskStack.id($0) ?? "") }
             var days = root["days"] as? [String: [String: Any]] ?? [:]
             if carry {
                 var day = days[today] ?? [:]
@@ -153,6 +158,20 @@ struct PlanTomorrowView: View {
             if let start { PlanMath.move(&blocks, id: edit.id, to: start) }
             PlanMath.resize(&blocks, id: edit.id, to: length)
         }
+    }
+
+    /// A stack task joins the plan with its own id; it leaves the stack when the plan is saved.
+    @discardableResult
+    private func placeFromStack(_ id: String, at minute: Int?) -> Bool {
+        guard let item = log.stack.first(where: { TaskStack.id($0) == id }),
+              let start = minute ?? TaskStack.freeSlot(in: plan, length: TaskStack.minutes(item), from: Self.firstHour * 60)
+        else { return false }
+        let at = min(max(range.lowerBound, PlanMath.snap(start)), range.upperBound - TaskStack.minutes(item))
+        change { blocks in
+            blocks.append(TaskStack.block(from: item, start: at))
+            PlanMath.move(&blocks, id: id, to: at)
+        }
+        return true
     }
 
     private func place(name: String, pillar: String, hero: Bool) {
@@ -222,6 +241,13 @@ struct PlanTomorrowView: View {
                         }.disabled(cursor == nil)
                     }
                 }
+            }
+            Text("STACK").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.stone)
+            StackRow(log: log, dark: true, hidden: Set(plan.compactMap(PlanMath.id)),
+                     place: { id in placeFromStack(id, at: nil) }) { id, point in
+                // Let go over the timeline: place it at that time.
+                guard planFrame.contains(point) else { return false }
+                return placeFromStack(id, at: Self.firstHour * 60 + Int(((point.y - timelineFrame.minY - 8) / Self.hourHeight * 60).rounded()))
             }
             Text("OTHER").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.stone)
             PFlow(spacing: 8) {
@@ -298,10 +324,12 @@ struct PlanTomorrowView: View {
                     .padding(.leading, 32)
                 }
                 .frame(height: y(Self.lastHour * 60) + 20, alignment: .top)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { timelineFrame = $0 }
                 .padding(10)
                 .coordinateSpace(name: "plan")
             }
             .scrollIndicators(.hidden)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if editable { planFrame = $0 } }
             .background(Color(hex: "#202024"), in: RoundedRectangle(cornerRadius: 16))
             .onAppear {
                 let first = timed.compactMap(PlanMath.start).min().map { $0 / 60 } ?? Self.firstHour

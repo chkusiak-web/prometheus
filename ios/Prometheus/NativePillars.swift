@@ -7,13 +7,6 @@ private struct ActivitySheet: View {
     let pillar: String
     let templates: [(String, Int)]
     @State private var custom = ""
-    @State private var planningItem: PlannedActivity?
-
-    private struct PlannedActivity: Identifiable {
-        let id = UUID()
-        let name: String
-        let minutes: Int
-    }
 
     private var key: String { pillar == "mind" ? "myTasks" : "myQuests" }
     private var tag: String { pillar == "mind" ? "area" : "trait" }
@@ -31,9 +24,7 @@ private struct ActivitySheet: View {
                             PRoundAction(label: "Complete \(item.0)", systemImage: "checkmark",
                                          fill: Palette.stone, ink: Palette.ink) { complete(item) }
                         }
-                        PRoundAction(label: "Plan \(item.0)", systemImage: "plus") {
-                            planningItem = PlannedActivity(name: item.0, minutes: item.1)
-                        }
+                        StackAddButton(label: item.0) { addToStack(item.0, minutes: item.1) }
                     }
                 }
                 HStack {
@@ -49,10 +40,12 @@ private struct ActivitySheet: View {
                 .padding(.bottom, 24)
             }
         }
-        .sheet(item: $planningItem) { item in
-            AgendaEdit(log: log, source: BodyDate.today,
-                       activity: (item.name, pillar, item.minutes, tag, name))
-        }
+        .stackToast()
+    }
+
+    private func addToStack(_ task: String, minutes: Int) {
+        log.addToStack(task, pillar: pillar,
+                       source: pillar == "mind" ? .mind(area: name) : .soul(trait: name), minutes: minutes)
     }
 
     private func saveCustom() {
@@ -64,7 +57,7 @@ private struct ActivitySheet: View {
             root[key] = values
         }) {
             custom = ""
-            if pillar == "mind" { planningItem = PlannedActivity(name: nameText, minutes: 15) }
+            addToStack(nameText, minutes: 15)
         }
     }
 
@@ -421,10 +414,13 @@ struct NativeSoulView: View {
             } else if planned.isEmpty,
                       let name = log.weakestTrait(date, excluding: skippedQuests),
                       let suggestion = log.questRotation(name).first {
+                let minutes = ["S": 15, "M": 30, "L": 60][suggestion.size] ?? 30
                 questCard(title: "Today’s quest · " + name, name: suggestion.text, done: {
-                    log.addHabit(name: suggestion.text, pillar: "soul", minutes: ["S": 15, "M": 30, "L": 60][suggestion.size] ?? 30,
+                    log.addHabit(name: suggestion.text, pillar: "soul", minutes: minutes,
                                  tag: "trait", value: name, done: true)
-                }, skip: { skippedQuests.insert(name) })
+                }, skip: { skippedQuests.insert(name) }, stack: {
+                    log.addToStack(suggestion.text, pillar: "soul", source: .soul(trait: name), minutes: minutes)
+                })
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("TODAY’S QUESTS").font(.prometheusLabel).foregroundStyle(Color(hex: "#FFB000"))
@@ -463,13 +459,15 @@ struct NativeSoulView: View {
         }
         .sheet(isPresented: $triangle) { CloseDayView(log: log, triangleOnly: true) }
     }
-    private func questCard(title: String, name: String, done: @escaping () -> Void, skip: @escaping () -> Void) -> some View {
+    private func questCard(title: String, name: String, done: @escaping () -> Void, skip: @escaping () -> Void,
+                           stack: (() -> Void)? = nil) -> some View {
         VStack(alignment: .leading, spacing: Spacing.text) {
             Text(title.uppercased()).font(.prometheusLabel)
             HStack(spacing: Spacing.text) {
                 Text(name).font(.prometheusHeading)
                     .lineLimit(3).minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if let stack { StackAddButton(label: name, action: stack) }
                 PRoundAction(label: "Done", systemImage: PRoundAction.done, action: done)
                 PRoundAction(label: "Skip", systemImage: PRoundAction.skip, action: skip)
             }

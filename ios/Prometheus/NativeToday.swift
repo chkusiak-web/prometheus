@@ -99,6 +99,9 @@ struct NativeTodayView: View {
     @State private var dragging: (id: String, start: Int)?
     @State private var resizing: (id: String, length: Int)?
     @State private var snaps = 0
+    /// Where the timeline's content and its visible panel sit on screen, for dropping stack pills.
+    @State private var timelineFrame: CGRect = .zero
+    @State private var agendaFrame: CGRect = .zero
     @State private var lifts = 0
     @State private var pendingEdit: AgendaBlock?
     @State private var swipe: CGFloat = 0
@@ -151,6 +154,8 @@ struct NativeTodayView: View {
             untimedBar(mins)
             if mins >= 18 * 60 && !closed { closeCard }
             agenda(mins)
+            // The task stack: tap a pill for the next free slot, or drag it onto the timeline.
+            StackRow(log: log, place: { id in log.placeFromStack(id, on: today) }, drop: dropFromStack)
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
@@ -415,13 +420,16 @@ struct NativeTodayView: View {
 
     private static let hourHeight: CGFloat = 96
 
+    /// The timeline's first hour: 7 AM, an hour before now, or the earliest block, whichever is first.
+    private static func firstHour(_ timed: [[String: Any]], mins: Int) -> Int {
+        max(0, (([7 * 60, mins - 60] + timed.compactMap { $0["start"] as? Int }).min() ?? 420) / 60)
+    }
+
     private func agenda(_ mins: Int) -> some View {
         let timed = blocks.filter { $0["start"] is Int }
-        let starts = timed.compactMap { $0["start"] as? Int }
         let ends = timed.compactMap { b in (b["start"] as? Int).map { $0 + (b["len"] as? Int ?? 30) } }
-        let first = ([7 * 60, mins - 60] + starts).min() ?? 420
         let last = ([22 * 60, mins + 60] + ends).max() ?? 1320
-        let h0 = max(0, first / 60), h1 = min(28, (last + 59) / 60)
+        let h0 = Self.firstHour(timed, mins: mins), h1 = min(28, (last + 59) / 60)
         return VStack(alignment: .leading, spacing: 0) {
             Text("TODAY").font(.prometheusHeading).foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
@@ -439,19 +447,20 @@ struct NativeTodayView: View {
                         }
                         timeline(timed, mins: mins, h0: h0, h1: h1)
                     }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { timelineFrame = $0 }
                     .padding(.top, 10)
-                    .padding(.bottom, 120)
+                    .padding(.bottom, 16)
                 }
                 .onAppear { proxy.scrollTo("h\(max(h0, (mins - 60) / 60))", anchor: .top) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { agendaFrame = $0 }
             }
             .padding(.horizontal, -12)
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.paper)
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20))
+        .clipShape(RoundedRectangle(cornerRadius: 20))
         .padding(.horizontal, -4)
-        .ignoresSafeArea(edges: .bottom)
     }
 
     private func timeline(_ timed: [[String: Any]], mins: Int, h0: Int, h1: Int) -> some View {
@@ -581,6 +590,14 @@ struct NativeTodayView: View {
     }
 
     // MARK: Dragging
+
+    /// A stack pill let go over the timeline lands at that time (15-minute snap; later blocks cascade).
+    private func dropFromStack(_ id: String, at point: CGPoint) -> Bool {
+        guard agendaFrame.contains(point) else { return false }
+        let h0 = Self.firstHour(blocks.filter { $0["start"] is Int }, mins: NativeLog.appMinutes)
+        let minute = h0 * 60 + Int(((point.y - timelineFrame.minY) / Self.hourHeight * 60).rounded())
+        return log.placeFromStack(id, on: today, at: minute)
+    }
 
     /// Touch and hold, then drag: the block lifts and moves in 15-minute steps with a tick per step.
     /// The hold keeps an ordinary swipe scrolling the timeline (same gesture as Plan tomorrow).
