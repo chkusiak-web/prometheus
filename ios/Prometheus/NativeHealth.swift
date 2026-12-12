@@ -131,10 +131,12 @@ enum Health {
         store.save(sample) { _, _ in }
     }
 
-    static func saveWorkout(start: Date, end: Date, log: NativeLog) {
+    /// `activity` is `Cardio.healthActivity`: the matching type for an all-cardio session, else strength.
+    static func saveWorkout(start: Date, end: Date, activity: String = "strength", log: NativeLog) {
         guard available, enabled(log), end > start else { return }
         let configuration = HKWorkoutConfiguration()
-        configuration.activityType = .traditionalStrengthTraining
+        configuration.activityType = activityType(activity)
+        if activity == "swimming" { configuration.swimmingLocationType = .pool; configuration.lapLength = HKQuantity(unit: .yard(), doubleValue: 25) }
         let builder = HKWorkoutBuilder(healthStore: store, configuration: configuration, device: .local())
         builder.beginCollection(withStart: start) { began, _ in
             guard began else { return }
@@ -142,6 +144,23 @@ enum Health {
                 guard ended else { return }
                 builder.finishWorkout { _, _ in }
             }
+        }
+    }
+}
+
+extension Health {
+    static func activityType(_ name: String) -> HKWorkoutActivityType {
+        switch name {
+        case "running": .running
+        case "walking": .walking
+        case "elliptical": .elliptical
+        case "cycling": .cycling
+        case "rowing": .rowing
+        case "stairClimbing": .stairClimbing
+        case "jumpRope": .jumpRope
+        case "swimming": .swimming
+        case "intervals": .highIntensityIntervalTraining
+        default: .traditionalStrengthTraining
         }
     }
 }

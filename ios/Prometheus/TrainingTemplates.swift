@@ -38,6 +38,16 @@ extension NativeTraining {
     ]
 
     static let library: [String: ExerciseKind] = [
+        "Treadmill": .init(weighted: false, cardio: .treadmill),
+        "Elliptical": .init(weighted: false, cardio: .elliptical),
+        "Bike": .init(weighted: false, cardio: .bike),
+        "Rower": .init(weighted: false, cardio: .rower),
+        "Stair climber": .init(weighted: false, cardio: .stairs),
+        "Jump rope": .init(weighted: false, cardio: .jumpRope),
+        "Walk": .init(weighted: false, cardio: .walk),
+        "Run": .init(weighted: false, cardio: .run),
+        "Swim": .init(weighted: false, cardio: .swim),
+        "Intervals": .init(weighted: false, cardio: .intervals),
         "Bench press": .init(weighted: true, timed: false, distance: false),
         "Incline bench press": .init(weighted: true, timed: false, distance: false),
         "Decline bench press": .init(weighted: true, timed: false, distance: false),
@@ -126,7 +136,6 @@ extension NativeTraining {
         "Standing calf raise": .init(weighted: true, timed: false, distance: false),
         "Seated calf raise": .init(weighted: true, timed: false, distance: false),
         "Single-leg calf raise": .init(weighted: false, timed: false, distance: false),
-        "Jump rope": .init(weighted: false, timed: true, distance: false),
         "Tibialis raise": .init(weighted: false, timed: false, distance: false),
         "Toe walk": .init(weighted: false, timed: false, distance: true),
         "Plank": .init(weighted: false, timed: true, distance: false),
@@ -152,6 +161,9 @@ extension NativeTraining {
         "Dumbbell Romanian deadlift": .init(weighted: true),
         "Standing dumbbell press": .init(weighted: true),
     ]
+    /// The cardio chips in the Start Workout picker, in order: each starts a one-exercise session.
+    static let cardio = ["Treadmill", "Elliptical", "Bike", "Rower", "Stair climber", "Jump rope", "Walk", "Run", "Swim", "Intervals"]
+
     static let templates: [(String, [LiftPrescription])] = [
         ("Push day", [.init("Bench press", 3, 8, 12), .init("Incline DB press", 3, 10, 14), .init("Overhead press", 3, 6, 10), .init("Lateral raise", 3, 15, 19), .init("Rope pushdown", 3, 12, 16)]),
         ("Pull day", [.init("Pull-up", 3, 8, 12), .init("Barbell row", 3, 8, 12), .init("Lat pulldown", 3, 10, 14), .init("Face pull", 3, 15, 19), .init("Hammer curl", 3, 10, 14)]),
