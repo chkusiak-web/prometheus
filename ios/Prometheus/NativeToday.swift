@@ -91,7 +91,7 @@ enum TodayPalette {
 
 struct NativeTodayView: View {
     let log: NativeLog
-    @State private var adding = false
+    @State private var planningToday = false
     @State private var planningTomorrow = false
     @State private var forfeit: [String: Any]?
     @State private var editing: AgendaBlock?
@@ -99,9 +99,6 @@ struct NativeTodayView: View {
     @State private var dragging: (id: String, start: Int)?
     @State private var resizing: (id: String, length: Int)?
     @State private var snaps = 0
-    /// Where the timeline's content and its visible panel sit on screen, for dropping stack pills.
-    @State private var timelineFrame: CGRect = .zero
-    @State private var agendaFrame: CGRect = .zero
     @State private var lifts = 0
     @State private var pendingEdit: AgendaBlock?
     @State private var swipe: CGFloat = 0
@@ -154,15 +151,14 @@ struct NativeTodayView: View {
             untimedBar(mins)
             if mins >= 18 * 60 && !closed { closeCard }
             agenda(mins)
-            // The task stack: tap a pill for the next free slot, or drag it onto the timeline.
-            StackRow(log: log, place: { id in log.placeFromStack(id, on: today) }, drop: dropFromStack)
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .frame(maxWidth: 520, maxHeight: .infinity, alignment: .top)
         .frame(maxWidth: .infinity)
         .onAppear { if forfeit == nil { forfeit = log.forfeit(for: today) } }
-        .sheet(isPresented: $adding) { AgendaEdit(log: log, source: today) }
+        // Plan today: the Plan tomorrow screen for the rest of today, with the stack first in the tray.
+        .fullScreenCover(isPresented: $planningToday) { PlanTomorrowView(log: log, forToday: true) }
         .fullScreenCover(isPresented: $planningTomorrow) { PlanTomorrowView(log: log) }
         .sheet(item: $editing) { AgendaEdit(log: log, block: $0, source: today) }
         .onChange(of: acting == nil) { _, closed in
@@ -202,13 +198,18 @@ struct NativeTodayView: View {
                 .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 .accessibilityLabel("Plan tomorrow")
                 .accessibilityHint(log.blocks(BodyDate.add(today, days: 1)).isEmpty ? "" : "Tomorrow already has a plan; opens it to edit")
-                Button { adding = true } label: {
-                    Text("+ Today").font(.prometheusBodyBold).lineLimit(1).fixedSize()
+                Button { planningToday = true } label: {
+                    // "Plan" alone when the full label no longer fits (largest text sizes).
+                    ViewThatFits(in: .horizontal) {
+                        Text("Plan today").fixedSize()
+                        Text("Plan").minimumScaleFactor(0.5)
+                    }
+                    .font(.prometheusBodyBold).lineLimit(1)
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(.white, in: Capsule()).foregroundStyle(Palette.ink)
                 }
                 .buttonStyle(.plain).frame(minHeight: 44).contentShape(Rectangle())
-                .accessibilityLabel("Add to today")
+                .accessibilityHint("Add tasks from your stack or new ones to the rest of today")
             }
             weekRow
             heroStrip
@@ -349,7 +350,7 @@ struct NativeTodayView: View {
                 Text(blocks.isEmpty ? "Nothing planned" : "All done").font(.prometheusHeadline)
                 Spacer()
                 if blocks.isEmpty {
-                    Button("Plan today") { adding = true }.buttonStyle(PrometheusPill())
+                    Button("Plan today") { planningToday = true }.buttonStyle(PrometheusPill())
                 }
             }
             .padding(.vertical, 14).padding(.horizontal, 16)
@@ -447,12 +448,10 @@ struct NativeTodayView: View {
                         }
                         timeline(timed, mins: mins, h0: h0, h1: h1)
                     }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { timelineFrame = $0 }
                     .padding(.top, 10)
                     .padding(.bottom, 16)
                 }
                 .onAppear { proxy.scrollTo("h\(max(h0, (mins - 60) / 60))", anchor: .top) }
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { agendaFrame = $0 }
             }
             .padding(.horizontal, -12)
         }
@@ -590,14 +589,6 @@ struct NativeTodayView: View {
     }
 
     // MARK: Dragging
-
-    /// A stack pill let go over the timeline lands at that time (15-minute snap; later blocks cascade).
-    private func dropFromStack(_ id: String, at point: CGPoint) -> Bool {
-        guard agendaFrame.contains(point) else { return false }
-        let h0 = Self.firstHour(blocks.filter { $0["start"] is Int }, mins: NativeLog.appMinutes)
-        let minute = h0 * 60 + Int(((point.y - timelineFrame.minY) / Self.hourHeight * 60).rounded())
-        return log.placeFromStack(id, on: today, at: minute)
-    }
 
     /// Touch and hold, then drag: the block lifts and moves in 15-minute steps with a tick per step.
     /// The hold keeps an ordinary swipe scrolling the timeline (same gesture as Plan tomorrow).

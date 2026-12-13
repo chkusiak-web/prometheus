@@ -66,6 +66,12 @@ enum TaskStack {
         return .added(id)
     }
 
+    /// The stack once a plan is saved: every task that became one of the plan's blocks has left it.
+    static func unplaced(_ stack: [[String: Any]], plan: [[String: Any]]) -> [[String: Any]] {
+        let placed = Set(plan.compactMap(PlanMath.id))
+        return stack.filter { !placed.contains(id($0) ?? "") }
+    }
+
     static func remove(_ stack: inout [[String: Any]], id: String) {
         stack.removeAll { Self.id($0) == id }
     }

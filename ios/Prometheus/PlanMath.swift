@@ -143,6 +143,12 @@ enum PlanMath {
         blocks.filter { !isPinned($0) && (end($0) ?? 0) > windDown }.compactMap(id)
     }
 
+    /// Where planning the rest of today starts: now, rounded up to the next quarter hour.
+    /// `now` is app minutes (past 1440 after midnight).
+    static func planStart(now: Int) -> Int {
+        (max(0, now) + step - 1) / step * step
+    }
+
     /// Next free 30-minute slot from 7 AM, skipping `skipped` starts; where a tapped pill lands.
     static func nextSlot(in blocks: [[String: Any]], from first: Int = 7 * 60, skipped: Set<Int> = []) -> Int? {
         let busy = blocks.compactMap { b in start(b).map { $0 ..< $0 + length(b) } }

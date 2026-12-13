@@ -3,9 +3,15 @@ import SwiftUI
 /// Plan tomorrow: a draggable timeline, the Hero + goals tray, the soul quest and Lock it in.
 /// Standalone from Today's "Plan tomorrow" pill (any time of day), and step 3 of Close the day.
 /// Opens with tomorrow's saved plan loaded, so it doubles as the editor for it.
+///
+/// With `forToday` it is Plan today (Today's "Plan today" button): the same screen for the rest of
+/// today. The timeline starts at now, the stack comes first in the tray as today's first tasks,
+/// and there is no quest step or carrying over.
 struct PlanTomorrowView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     let log: NativeLog
+    var forToday = false
     /// Inside Close the day: no own background or close button; Back returns to the triangle.
     var closing = false
     var onBack: (() -> Void)? = nil
@@ -32,12 +38,18 @@ struct PlanTomorrowView: View {
     @State private var timelineFrame: CGRect = .zero
     @State private var planFrame: CGRect = .zero
     @State private var lifts = 0
+    /// Earliest start on the timeline: 7 AM tomorrow, or now (next quarter hour) today. Fixed on open.
+    @State private var start = 7 * 60
+    /// Today's untimed soul quest, kept as it is (it may already be done) and saved back unchanged.
+    @State private var keep: [[String: Any]] = []
 
-    private static let firstHour = 7, lastHour = 23, hourHeight: CGFloat = 64
-    private var tomorrow: String { BodyDate.add(BodyDate.today, days: 1) }
-    private var dayAfter: String { BodyDate.add(tomorrow, days: 1) }
-    private var tomorrowWeek: String { BodyDate.week(tomorrow)[0] }
-    private var range: ClosedRange<Int> { Self.firstHour * 60 ... Self.lastHour * 60 }
+    private static let hourHeight: CGFloat = 64
+    private var firstHour: Int { start / 60 }
+    private var lastHour: Int { max(23, min(PlanMath.lastMinute / 60, firstHour + 3)) }
+    private var day: String { forToday ? BodyDate.today : BodyDate.add(BodyDate.today, days: 1) }
+    private var dayAfter: String { BodyDate.add(day, days: 1) }
+    private var dayWeek: String { BodyDate.week(day)[0] }
+    private var range: ClosedRange<Int> { start ... lastHour * 60 }
 
     var body: some View {
         Group {
@@ -54,7 +66,7 @@ struct PlanTomorrowView: View {
         .sensoryFeedback(.selection, trigger: snaps)
         .sensoryFeedback(.impact(weight: .medium), trigger: lifts)
         .sheet(item: $editing) { edit in
-            PlanBlockSheet(edit: edit, when: tomorrow) { name, pillar, start, length in
+            PlanBlockSheet(edit: edit, when: day) { name, pillar, start, length in
                 apply(edit, name: name, pillar: pillar, start: start, length: length)
             } delete: {
                 change { $0.removeAll { PlanMath.id($0) == edit.id } }
@@ -85,38 +97,39 @@ struct PlanTomorrowView: View {
     private func load() {
         guard !loaded else { return }
         loaded = true
-        var blocks = log.blocks(tomorrow)
+        start = forToday ? PlanMath.planStart(now: NativeLog.appMinutes) : 7 * 60
+        var blocks = log.blocks(day)
         // The soul quest is stored as an untimed soul block with a trait; pick it back up as the quest.
         if let i = blocks.firstIndex(where: { $0["pillar"] as? String == "soul" && $0["trait"] is String && !($0["start"] is Int) }) {
-            quest = (blocks[i]["name"] as? String ?? "", blocks[i]["trait"] as? String ?? "Courage")
+            if forToday { keep = [blocks[i]] }
+            else { quest = (blocks[i]["name"] as? String ?? "", blocks[i]["trait"] as? String ?? "Courage") }
             blocks.remove(at: i)
         }
         plan = PlanMath.sorted(blocks)
     }
 
     private func save() {
-        let today = BodyDate.today, tomorrow = tomorrow, dayAfter = dayAfter
-        var planned = plan
+        let today = BodyDate.today, planDay = day, dayAfter = dayAfter
+        var planned = plan + keep
         if let quest {
             planned.append(["id": UUID().uuidString, "name": quest.name, "pillar": "soul",
                             "trait": quest.trait, "len": 15, "done": false])
         }
         let carry = carry, bumped = bumped
-        let placedIDs = Set(planned.compactMap(PlanMath.id))
         if log.update({ root in
             beforeSave?(&root)
-            root[TaskStack.key] = TaskStack.items(root).filter { !placedIDs.contains(TaskStack.id($0) ?? "") }
+            root[TaskStack.key] = TaskStack.unplaced(TaskStack.items(root), plan: planned)
             var days = root["days"] as? [String: [String: Any]] ?? [:]
-            if carry {
+            if carry && !forToday {
                 var day = days[today] ?? [:]
                 let blocks = day["blocks"] as? [[String: Any]] ?? []
                 planned += blocks.filter { $0["done"] as? Bool != true }
                 day["blocks"] = blocks.filter { $0["done"] as? Bool == true }
                 days[today] = day
             }
-            var next = days[tomorrow] ?? [:]
+            var next = days[planDay] ?? [:]
             next["blocks"] = PlanMath.sorted(planned)
-            days[tomorrow] = next
+            days[planDay] = next
             if !bumped.isEmpty {
                 var later = days[dayAfter] ?? [:]
                 let untimed = bumped.map { block -> [String: Any] in
@@ -164,9 +177,9 @@ struct PlanTomorrowView: View {
     @discardableResult
     private func placeFromStack(_ id: String, at minute: Int?) -> Bool {
         guard let item = log.stack.first(where: { TaskStack.id($0) == id }),
-              let start = minute ?? TaskStack.freeSlot(in: plan, length: TaskStack.minutes(item), from: Self.firstHour * 60)
+              let wanted = minute ?? TaskStack.freeSlot(in: plan, length: TaskStack.minutes(item), from: start)
         else { return false }
-        let at = min(max(range.lowerBound, PlanMath.snap(start)), range.upperBound - TaskStack.minutes(item))
+        let at = min(max(range.lowerBound, PlanMath.snap(wanted)), range.upperBound - TaskStack.minutes(item))
         change { blocks in
             blocks.append(TaskStack.block(from: item, start: at))
             PlanMath.move(&blocks, id: id, to: at)
@@ -185,11 +198,11 @@ struct PlanTomorrowView: View {
     // MARK: Stage 1: the timeline and tray
 
     private var heroName: String? {
-        let name = ((log.root["hero"] as? [String: [String: Any]])?[tomorrowWeek]?["name"] as? String) ?? ""
+        let name = ((log.root["hero"] as? [String: [String: Any]])?[dayWeek]?["name"] as? String) ?? ""
         return name.isEmpty ? nil : name
     }
     private var unfinished: Int { log.blocks(BodyDate.today).filter { $0["done"] as? Bool != true }.count }
-    private var cursor: Int? { PlanMath.nextSlot(in: plan, skipped: skipped) }
+    private var cursor: Int? { PlanMath.nextSlot(in: plan, from: start, skipped: skipped) }
     private var untimed: [[String: Any]] { plan.filter { !($0["start"] is Int) } }
     private var pills: [(name: String, pillar: String, hero: Bool)] {
         var out: [(String, String, Bool)] = []
@@ -209,16 +222,18 @@ struct PlanTomorrowView: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 if !closing && stage == 0 {
-                    Text(TodayFormat.headDate(tomorrow).uppercased()).font(.prometheusLabel).tracking(0.9)
-                        .foregroundStyle(TodayPalette.pastText)
+                    Text(TodayFormat.headDate(day).uppercased()).font(.prometheusLabel).tracking(0.9)
+                        .foregroundStyle(TodayPalette.pastText).lineLimit(1).minimumScaleFactor(0.5)
                 }
-                Text(title.uppercased()).font(.prometheusTitle).lineLimit(1).minimumScaleFactor(0.6)
+                Text(title.uppercased()).font(.prometheusTitle)
+                    // One line, shrunk to fit; two at accessibility sizes, where shrinking isn't enough.
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(typeSize.isAccessibilitySize ? 0.5 : 0.6)
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 4)
             if let action {
                 Button(action: run) {
-                    Text(action).font(.prometheus(13, .bold))
+                    Text(action).font(.prometheus(13, .bold)).lineLimit(1).fixedSize()
                         .padding(.horizontal, 12).frame(minHeight: 30)
                         .background(.white.opacity(0.1), in: Capsule())
                         .frame(minHeight: 44).contentShape(Rectangle())
@@ -230,8 +245,11 @@ struct PlanTomorrowView: View {
 
     private var planStage: some View {
         VStack(alignment: .leading, spacing: Spacing.block) {
-            header(closing ? "Tomorrow" : "Plan tomorrow", back: closing ? onBack : nil, action: "Next ›") { stage = 1 }
+            header(closing ? "Tomorrow" : forToday ? "Plan today" : "Plan tomorrow", back: closing ? onBack : nil,
+                   action: "Next ›") { stage = forToday ? 2 : 1 }
             timeline(editable: true)
+            // Today: the stack comes first, as the first tasks for the rest of the day.
+            if forToday { stackTray }
             if !pills.isEmpty {
                 Text("HERO + GOALS").font(.prometheusLabel).tracking(0.9).foregroundStyle(TodayPalette.green)
                 PFlow(spacing: 8) {
@@ -242,13 +260,7 @@ struct PlanTomorrowView: View {
                     }
                 }
             }
-            Text("STACK").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.stone)
-            StackRow(log: log, dark: true, hidden: Set(plan.compactMap(PlanMath.id)),
-                     place: { id in placeFromStack(id, at: nil) }) { id, point in
-                // Let go over the timeline: place it at that time.
-                guard planFrame.contains(point) else { return false }
-                return placeFromStack(id, at: Self.firstHour * 60 + Int(((point.y - timelineFrame.minY - 8) / Self.hourHeight * 60).rounded()))
-            }
+            if !forToday { stackTray }
             Text("OTHER").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.stone)
             PFlow(spacing: 8) {
                 ForEach(Array(untimed.enumerated()), id: \.offset) { _, block in
@@ -262,11 +274,22 @@ struct PlanTomorrowView: View {
                 dashed("+ Your own") {
                     editing = PlanBlockEdit(id: UUID().uuidString, name: "", pillar: "mind", start: cursor, length: 30, isNew: true)
                 }
-                if unfinished > 0 {
+                if unfinished > 0 && !forToday {
                     dashed(carry ? "✓ Carry \(unfinished) unfinished" : "Carry \(unfinished) unfinished", on: carry) { carry.toggle() }
                 }
                 dashed("Leave open") { if let cursor { skipped.insert(cursor) } }.disabled(cursor == nil)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var stackTray: some View {
+        Text(forToday ? "FIRST UP · STACK" : "STACK").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.stone)
+        StackRow(log: log, dark: true, hidden: Set(plan.compactMap(PlanMath.id)),
+                 place: { id in placeFromStack(id, at: nil) }) { id, point in
+            // Let go over the timeline: place it at that time.
+            guard planFrame.contains(point) else { return false }
+            return placeFromStack(id, at: firstHour * 60 + Int(((point.y - timelineFrame.minY - 8) / Self.hourHeight * 60).rounded()))
         }
     }
 
@@ -281,17 +304,19 @@ struct PlanTomorrowView: View {
 
     // MARK: Timeline
 
-    private func y(_ minute: Int) -> CGFloat { CGFloat(minute - Self.firstHour * 60) / 60 * Self.hourHeight }
+    private func y(_ minute: Int) -> CGFloat { CGFloat(minute - firstHour * 60) / 60 * Self.hourHeight }
 
     private func timeline(editable: Bool) -> some View {
-        let hours = Array(Self.firstHour...Self.lastHour)
-        let timed = plan.filter { $0["start"] is Int }
+        let hours = Array(firstHour...lastHour)
+        // Today: what ended before the timeline's first hour stays off it.
+        let timed = plan.filter { ($0["start"] is Int) && (PlanMath.end($0) ?? 0) > firstHour * 60 }
         return ScrollViewReader { proxy in
             ScrollView {
                 ZStack(alignment: .topLeading) {
                     ForEach(hours, id: \.self) { hour in
                         HStack(alignment: .top, spacing: 6) {
                             Text(TodayFormat.hour(hour)).font(.prometheus(10, .semibold))
+                                .lineLimit(1).minimumScaleFactor(0.3)
                                 .foregroundStyle(TodayPalette.pastText).frame(width: 26, alignment: .leading)
                             Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.top, 6)
                         }
@@ -299,13 +324,13 @@ struct PlanTomorrowView: View {
                     }
                     // Wind-down: after 10 PM the day is full.
                     Rectangle().fill(Palette.ember.opacity(0.10))
-                        .frame(height: y(Self.lastHour * 60) - y(PlanMath.windDown))
+                        .frame(height: max(0, y(lastHour * 60) - y(max(PlanMath.windDown, firstHour * 60))))
                         .overlay(alignment: .topLeading) {
                             Text("WIND-DOWN").font(.prometheus(9, .bold)).tracking(0.8)
                                 .foregroundStyle(Palette.ember.opacity(0.8)).padding(6)
                         }
                         .padding(.leading, 32)
-                        .offset(y: y(PlanMath.windDown) + 6)
+                        .offset(y: y(max(PlanMath.windDown, firstHour * 60)) + 6)
                         .allowsHitTesting(false)
                     Group {
                         if editable, let cursor, dragging == nil, resizing == nil {
@@ -323,7 +348,7 @@ struct PlanTomorrowView: View {
                     }
                     .padding(.leading, 32)
                 }
-                .frame(height: y(Self.lastHour * 60) + 20, alignment: .top)
+                .frame(height: y(lastHour * 60) + 20, alignment: .top)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { timelineFrame = $0 }
                 .padding(10)
                 .coordinateSpace(name: "plan")
@@ -332,8 +357,8 @@ struct PlanTomorrowView: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if editable { planFrame = $0 } }
             .background(Color(hex: "#202024"), in: RoundedRectangle(cornerRadius: 16))
             .onAppear {
-                let first = timed.compactMap(PlanMath.start).min().map { $0 / 60 } ?? Self.firstHour
-                proxy.scrollTo(max(Self.firstHour, first), anchor: .top)
+                let first = timed.compactMap(PlanMath.start).min().map { $0 / 60 } ?? firstHour
+                proxy.scrollTo(max(firstHour, first), anchor: .top)
             }
         }
     }
@@ -356,14 +381,16 @@ struct PlanTomorrowView: View {
         let height = max(14, y(start + length) - y(start) - 2)
         let name = block["name"] as? String ?? "Block"
         HStack(alignment: length < 30 ? .center : .top, spacing: 6) {
-            Text(name).font(.prometheus(12, .bold)).lineLimit(1)
+            Text(name).font(.prometheus(12, .bold)).lineLimit(1).minimumScaleFactor(0.4)
             if lifted {
                 Text(TodayFormat.time(start)).font(.prometheus(11, .semibold)).opacity(0.85)
+                    .lineLimit(1).minimumScaleFactor(0.4)
             }
             Spacer(minLength: 0)
             if editable && !pinned {
                 Button { change { PlanMath.stretchToNext(&$0, id: id) } } label: {
                     Text(TodayFormat.length(length)).font(.prometheus(11, .semibold)).opacity(0.85)
+                        .lineLimit(1).minimumScaleFactor(0.4).fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .contentShape(Rectangle())
                 }
@@ -371,6 +398,7 @@ struct PlanTomorrowView: View {
                 .accessibilityLabel("\(TodayFormat.length(length)). Stretch to the next block")
             } else {
                 Text(TodayFormat.length(length)).font(.prometheus(11, .semibold)).opacity(0.85)
+                    .lineLimit(1).minimumScaleFactor(0.4)
             }
         }
         .foregroundStyle(ink)
@@ -497,7 +525,7 @@ struct PlanTomorrowView: View {
 
     private var review: some View {
         VStack(alignment: .leading, spacing: 12) {
-            header("Your plan", back: { stage = 1 }, action: "Edit") { stage = 0 }
+            header("Your plan", back: { stage = forToday ? 0 : 1 }, action: "Edit") { stage = 0 }
             if let quest {
                 Button { stage = 1 } label: {
                     Text(quest.name).font(.prometheus(13, .bold)).foregroundStyle(Palette.ink)

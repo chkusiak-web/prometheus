@@ -107,4 +107,39 @@ final class TaskStackTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: root)
         XCTAssertThrowsError(try BackupSnapshot(data: data))
     }
+
+    // MARK: Plan today
+
+    func testPlanTodayStartsAtTheNextQuarterHour() {
+        XCTAssertEqual(PlanMath.planStart(now: 13 * 60 + 7), 13 * 60 + 15)
+        XCTAssertEqual(PlanMath.planStart(now: 13 * 60 + 15), 13 * 60 + 15, "already on a quarter hour")
+        XCTAssertEqual(PlanMath.planStart(now: 1440 + 50), 1440 + 60, "after midnight stays in the same app day")
+    }
+
+    func testPlacingIntoTodayUsesTheNextFreeSlotAfterNow() {
+        var stack: [[String: Any]] = []
+        TaskStack.add(&stack, label: "Read", pillar: "mind", source: .mind(area: "Reading"), minutes: 30, id: "r")
+        TaskStack.add(&stack, label: "Call", pillar: "todo", source: .custom, minutes: 15, id: "c")
+        // A free morning before now, a calendar event right after now, and a done block.
+        var today = [block("gym", 7 * 60, 60), block("cal", 13 * 60 + 15, 45, fixed: true)]
+        today[0]["done"] = true
+        let now = PlanMath.planStart(now: 13 * 60 + 2)   // 1:15 PM
+        XCTAssertTrue(TaskStack.place(&stack, id: "r", into: &today, from: now))
+        XCTAssertEqual(today.first { $0["id"] as? String == "r" }?["start"] as? Int, 14 * 60,
+                       "not in the free morning: the first gap after now, once the event ends")
+        XCTAssertEqual(today.first { $0["id"] as? String == "cal" }?["start"] as? Int, 13 * 60 + 15)
+        XCTAssertEqual(stack.compactMap(TaskStack.id), ["c"], "the placed task left the stack")
+        XCTAssertEqual(TaskStack.freeSlot(in: today, length: 15, from: now), 14 * 60 + 30)
+        XCTAssertEqual(PlanMath.nextSlot(in: today, from: now), 14 * 60 + 45, "the next pill lands after it, on the half-hour grid from now")
+    }
+
+    func testSavingAPlanTakesPlacedTasksOffTheStack() {
+        var stack: [[String: Any]] = []
+        TaskStack.add(&stack, label: "One", pillar: "todo", source: .custom, minutes: 15, id: "1")
+        TaskStack.add(&stack, label: "Two", pillar: "body", source: .workout(session: 1), minutes: 45, id: "2")
+        TaskStack.add(&stack, label: "Three", pillar: "mind", source: .mind(area: "Calm"), minutes: 30, id: "3")
+        let plan = [block("x", 600, 30), TaskStack.block(from: stack[1], start: 660)]
+        XCTAssertEqual(TaskStack.unplaced(stack, plan: plan).compactMap(TaskStack.id), ["1", "3"])
+        XCTAssertEqual(TaskStack.unplaced(stack, plan: []).count, 3, "nothing placed, nothing leaves")
+    }
 }

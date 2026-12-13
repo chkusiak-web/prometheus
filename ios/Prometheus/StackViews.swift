@@ -27,29 +27,6 @@ extension NativeLog {
             root[TaskStack.key] = stack
         }
     }
-
-    /// Places a stack task on `day` (at `minute`, or the next free slot) and takes it off the stack,
-    /// in one save. Says so when the day has no room.
-    @discardableResult
-    @MainActor func placeFromStack(_ id: String, on day: String, at minute: Int? = nil) -> Bool {
-        var placed = false
-        let now = BodyDate.minutes(Date())
-        let from = day == BodyDate.today ? max(5 * 60, now + (now < 240 ? 1440 : 0)) : 7 * 60
-        update { root in
-            var stack = TaskStack.items(root)
-            var days = root["days"] as? [String: [String: Any]] ?? [:]
-            var entry = days[day] ?? [:]
-            var blocks = entry["blocks"] as? [[String: Any]] ?? []
-            placed = TaskStack.place(&stack, id: id, into: &blocks, at: minute, from: from)
-            guard placed else { return }
-            entry["blocks"] = blocks
-            days[day] = entry
-            root["days"] = days
-            root[TaskStack.key] = stack
-        }
-        if !placed { StackNotice.shared.show("No free slot left today", added: false) }
-        return placed
-    }
 }
 
 // MARK: Toast
