@@ -143,6 +143,93 @@ enum PlanMath {
         blocks.filter { !isPinned($0) && (end($0) ?? 0) > windDown }.compactMap(id)
     }
 
+    // MARK: Carrying unfinished tasks to tomorrow
+
+    /// Today's blocks that "Carry unfinished" moves: not done, not calendar events, and either untimed
+    /// or already over by `now` (app minutes). Something still to come later today stays on today.
+    static func carryable(_ blocks: [[String: Any]], now: Int) -> [[String: Any]] {
+        blocks.filter { block in
+            guard block["done"] as? Bool != true, !isFixed(block) else { return false }
+            return end(block).map { $0 <= now } ?? true
+        }
+    }
+
+    /// Adds carried blocks to a plan, keeping their ids. A block keeps its time when that slot is free;
+    /// otherwise it goes into the first free time from `from` that fits it, never overlapping another
+    /// block; untimed (for the tray) only when the day has no room. Blocks already there are skipped.
+    static func carry(_ carried: [[String: Any]], into plan: [[String: Any]], from: Int = 7 * 60) -> [[String: Any]] {
+        var out = plan
+        for block in carried {
+            guard let blockID = id(block), !out.contains(where: { id($0) == blockID }) else { continue }
+            var copy = block
+            copy["done"] = false
+            copy.removeValue(forKey: "doneAt")
+            let len = length(copy)
+            let wanted = start(copy).map { max($0, from) }
+            if let wanted, wanted + len <= windDown, fits(wanted, len, in: out) {
+                copy["start"] = wanted
+            } else if let slot = freeTime(in: out, length: len, from: from) {
+                copy["start"] = slot
+            } else {
+                copy.removeValue(forKey: "start")
+            }
+            out.append(copy)
+        }
+        return sorted(out)
+    }
+
+    /// Whether `length` minutes from `start` overlap no timed block.
+    static func fits(_ start: Int, _ length: Int, in blocks: [[String: Any]]) -> Bool {
+        !blocks.contains { other in self.start(other).map { ($0 ..< $0 + self.length(other)).overlaps(start ..< start + length) } ?? false }
+    }
+
+    /// First quarter hour at or after `from` where `length` minutes fit before wind-down. Nil when full.
+    static func freeTime(in blocks: [[String: Any]], length: Int, from: Int) -> Int? {
+        let first = (max(0, from) + step - 1) / step * step
+        guard first + length <= windDown else { return nil }
+        return stride(from: first, through: windDown - length, by: step).first { fits($0, length, in: blocks) }
+    }
+
+    /// Today's blocks once the plan is locked in: the ones carried into it are gone.
+    static func leavingCarried(_ today: [[String: Any]], plan: [[String: Any]]) -> [[String: Any]] {
+        let planned = Set(plan.compactMap(id))
+        return today.filter { block in
+            guard let blockID = id(block), planned.contains(blockID) else { return true }
+            return block["done"] as? Bool == true
+        }
+    }
+
+    // MARK: Hero + goals tray
+
+    struct Offer: Equatable {
+        let name: String
+        let pillar: String
+        let length: Int
+        var hero = false
+        var goalID: String? = nil
+    }
+
+    /// What the Hero + goals tray offers: the week's Hero quest, then every long-term goal with its own
+    /// pillar and length. A goal with the quest's name is offered once, as the goal. Anything already
+    /// in the plan (by name) is left out.
+    static func offers(hero: String?, goals: [[String: Any]], planned: [[String: Any]]) -> [Offer] {
+        var out: [Offer] = []
+        for goal in goals {
+            guard let name = (goal["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+                  !out.contains(where: { $0.name == name }) else { continue }
+            out.append(Offer(name: name, pillar: goal["pillar"] as? String ?? "todo",
+                             length: min(maxLength, max(minLength, goal["len"] as? Int ?? 30)),
+                             hero: name == hero, goalID: goal["id"] as? String))
+        }
+        if let hero, !hero.isEmpty, !out.contains(where: { $0.name == hero }) {
+            out.insert(Offer(name: hero, pillar: "todo", length: 30, hero: true), at: 0)
+        } else if let index = out.firstIndex(where: { $0.hero }), index > 0 {
+            out.insert(out.remove(at: index), at: 0)
+        }
+        let used = Set(planned.compactMap { $0["name"] as? String })
+        return out.filter { !used.contains($0.name) }
+    }
+
     /// Where planning the rest of today starts: now, rounded up to the next quarter hour.
     /// `now` is app minutes (past 1440 after midnight).
     static func planStart(now: Int) -> Int {

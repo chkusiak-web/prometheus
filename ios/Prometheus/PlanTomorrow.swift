@@ -29,6 +29,7 @@ struct PlanTomorrowView: View {
     @State private var quest: (name: String, trait: String)?
     @State private var ownQuest = false
     @State private var ownQuestName = ""
+    @FocusState private var questFieldFocused: Bool
     @State private var editing: PlanBlockEdit?
     @State private var full: DayFull?
     @State private var dragging: (id: String, start: Int)?
@@ -65,28 +66,20 @@ struct PlanTomorrowView: View {
         .animation(.smooth(duration: 0.25), value: stage)
         .sensoryFeedback(.selection, trigger: snaps)
         .sensoryFeedback(.impact(weight: .medium), trigger: lifts)
-        .sheet(item: $editing) { edit in
-            PlanBlockSheet(edit: edit, when: day) { name, pillar, start, length in
+        .popupSheet(item: $editing) { edit in
+            PlanBlockSheet(edit: edit, when: day, earliest: start) { name, pillar, start, length in
                 apply(edit, name: name, pillar: pillar, start: start, length: length)
             } delete: {
                 change { $0.removeAll { PlanMath.id($0) == edit.id } }
             }
         }
-        .sheet(item: $full) { full in
+        .popupSheet(item: $full) { full in
             DayFullSheet(full: full, nextDay: dayAfter) {
                 let moving = plan.filter { full.ids.contains(PlanMath.id($0) ?? "") }
                 bumped += moving
                 plan.removeAll { full.ids.contains(PlanMath.id($0) ?? "") }
             } undo: {
                 plan = full.before
-            }
-        }
-        .alert("Your own quest", isPresented: $ownQuest) {
-            TextField("Quest", text: $ownQuestName)
-            Button("Cancel", role: .cancel) {}
-            Button("Add") {
-                let name = ownQuestName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { quest = (name, log.weakestTrait() ?? "Courage"); stage = 2 }
             }
         }
         .onAppear(perform: load)
@@ -121,10 +114,9 @@ struct PlanTomorrowView: View {
             root[TaskStack.key] = TaskStack.unplaced(TaskStack.items(root), plan: planned)
             var days = root["days"] as? [String: [String: Any]] ?? [:]
             if carry && !forToday {
+                // Carried tasks are already in the plan (same ids); they leave today now.
                 var day = days[today] ?? [:]
-                let blocks = day["blocks"] as? [[String: Any]] ?? []
-                planned += blocks.filter { $0["done"] as? Bool != true }
-                day["blocks"] = blocks.filter { $0["done"] as? Bool == true }
+                day["blocks"] = PlanMath.leavingCarried(day["blocks"] as? [[String: Any]] ?? [], plan: planned)
                 days[today] = day
             }
             var next = days[planDay] ?? [:]
@@ -187,11 +179,13 @@ struct PlanTomorrowView: View {
         return true
     }
 
-    private func place(name: String, pillar: String, hero: Bool) {
-        guard let start = cursor else { return }
-        var block: [String: Any] = ["id": UUID().uuidString, "name": name, "pillar": pillar,
-                                    "start": start, "len": 30, "done": false]
-        if hero { block["hero"] = true }
+    /// Puts a Hero or goal offer in the first free time from the cursor that fits its whole length.
+    private func place(_ offer: PlanMath.Offer) {
+        guard let from = cursor, let at = PlanMath.freeTime(in: plan, length: offer.length, from: from) else { return }
+        var block: [String: Any] = ["id": UUID().uuidString, "name": offer.name, "pillar": offer.pillar,
+                                    "start": at, "len": offer.length, "done": false]
+        if offer.hero { block["hero"] = true }
+        if let goalID = offer.goalID { block["goalId"] = goalID }
         change { $0.append(block) }
     }
 
@@ -201,14 +195,26 @@ struct PlanTomorrowView: View {
         let name = ((log.root["hero"] as? [String: [String: Any]])?[dayWeek]?["name"] as? String) ?? ""
         return name.isEmpty ? nil : name
     }
-    private var unfinished: Int { log.blocks(BodyDate.today).filter { $0["done"] as? Bool != true }.count }
+    /// Today's tasks Carry would move: only ones already over (or untimed), never later today.
+    private var carryable: [[String: Any]] { PlanMath.carryable(log.blocks(BodyDate.today), now: NativeLog.appMinutes) }
+    private var unfinished: Int { carryable.count }
+
+    /// Carry switched on: today's unfinished tasks join the plan at once, in their old slot when it's
+    /// free, otherwise in the first free time that fits. Switched off: they leave it again.
+    private func toggleCarry() {
+        carry.toggle()
+        let carried = carryable
+        let ids = Set(carried.compactMap(PlanMath.id))
+        if carry {
+            change { $0 = PlanMath.carry(carried, into: $0, from: start) }
+        } else {
+            plan.removeAll { ids.contains(PlanMath.id($0) ?? "") }
+        }
+    }
     private var cursor: Int? { PlanMath.nextSlot(in: plan, from: start, skipped: skipped) }
     private var untimed: [[String: Any]] { plan.filter { !($0["start"] is Int) } }
-    private var pills: [(name: String, pillar: String, hero: Bool)] {
-        var out: [(String, String, Bool)] = []
-        if let heroName { out.append((heroName, "todo", true)) }
-        let used = Set(plan.compactMap { $0["name"] as? String })
-        return out.filter { !used.contains($0.0) }
+    private var pills: [PlanMath.Offer] {
+        PlanMath.offers(hero: heroName, goals: log.root["goals"] as? [[String: Any]] ?? [], planned: plan)
     }
 
     private func header(_ title: String, back: (() -> Void)?, action: String?, run: @escaping () -> Void) -> some View {
@@ -254,9 +260,13 @@ struct PlanTomorrowView: View {
                 Text("HERO + GOALS").font(.prometheusLabel).tracking(0.9).foregroundStyle(TodayPalette.green)
                 PFlow(spacing: 8) {
                     ForEach(pills, id: \.name) { pill in
-                        PPill(title: pill.name, on: true, color: TodayPalette.green) {
-                            place(name: pill.name, pillar: pill.pillar, hero: pill.hero)
-                        }.disabled(cursor == nil)
+                        PPill(title: pill.name + " · " + TodayFormat.length(pill.length), on: true,
+                              color: pill.hero ? TodayPalette.green : Palette.pillar(pill.pillar),
+                              onInk: pill.pillar == "soul" && !pill.hero ? Palette.ink : .white) {
+                            place(pill)
+                        }
+                        .disabled(cursor == nil)
+                        .accessibilityLabel(pill.name + ", " + TodayFormat.length(pill.length))
                     }
                 }
             }
@@ -275,7 +285,7 @@ struct PlanTomorrowView: View {
                     editing = PlanBlockEdit(id: UUID().uuidString, name: "", pillar: "mind", start: cursor, length: 30, isNew: true)
                 }
                 if unfinished > 0 && !forToday {
-                    dashed(carry ? "✓ Carry \(unfinished) unfinished" : "Carry \(unfinished) unfinished", on: carry) { carry.toggle() }
+                    dashed(carry ? "✓ Carry \(unfinished) unfinished" : "Carry \(unfinished) unfinished", on: carry) { toggleCarry() }
                 }
                 dashed("Leave open") { if let cursor { skipped.insert(cursor) } }.disabled(cursor == nil)
             }
@@ -355,7 +365,7 @@ struct PlanTomorrowView: View {
             }
             .scrollIndicators(.hidden)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if editable { planFrame = $0 } }
-            .background(Color(hex: "#202024"), in: RoundedRectangle(cornerRadius: 16))
+            .background(Color(hex: "#202024"), in: RoundedRectangle(cornerRadius: 18))
             .onAppear {
                 let first = timed.compactMap(PlanMath.start).min().map { $0 / 60 } ?? firstHour
                 proxy.scrollTo(max(firstHour, first), anchor: .top)
@@ -507,11 +517,31 @@ struct PlanTomorrowView: View {
                         .background(Palette.pillar("soul"), in: RoundedRectangle(cornerRadius: 14))
                 }.buttonStyle(.plain).accessibilityHint(option.trait)
             }
+            // Your own quest: an inline field in place of the old system alert.
+            if ownQuest {
+                HStack(spacing: 8) {
+                    TextField("", text: $ownQuestName, prompt: Text("Your own quest").foregroundStyle(.white.opacity(0.45)))
+                        .font(.prometheus(15, .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 16).frame(minHeight: 48)
+                        .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+                        .focused($questFieldFocused).submitLabel(.done).onSubmit(addOwnQuest)
+                    Button(action: addOwnQuest) {
+                        Image(systemName: "arrow.right").font(.system(size: 16, weight: .bold)).foregroundStyle(Palette.ink)
+                            .frame(width: 48, height: 48).background(Palette.pillar("soul"), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Add quest")
+                    .disabled(ownQuestName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
             HStack(spacing: 8) {
-                Button { ownQuestName = ""; ownQuest = true } label: {
-                    Image(systemName: "plus").font(.system(size: 16, weight: .bold)).foregroundStyle(Palette.ink)
+                Button {
+                    ownQuestName = ""
+                    withAnimation(.smooth(duration: 0.2)) { ownQuest.toggle() }
+                    questFieldFocused = ownQuest
+                } label: {
+                    Image(systemName: ownQuest ? "xmark" : "plus").font(.system(size: 16, weight: .bold)).foregroundStyle(Palette.ink)
                         .frame(width: 48, height: 48).background(.white, in: RoundedRectangle(cornerRadius: 12))
-                }.buttonStyle(.plain).accessibilityLabel("Your own quest")
+                }.buttonStyle(.plain).accessibilityLabel(ownQuest ? "Cancel your own quest" : "Your own quest")
                 Button { quest = nil; stage = 2 } label: {
                     Text("No quest").font(.prometheus(14, .bold)).frame(maxWidth: .infinity, minHeight: 48)
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
@@ -519,6 +549,15 @@ struct PlanTomorrowView: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func addOwnQuest() {
+        let name = ownQuestName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        quest = (name, log.weakestTrait() ?? "Courage")
+        ownQuest = false
+        questFieldFocused = false
+        stage = 2
     }
 
     // MARK: Stage 3: review
@@ -531,7 +570,7 @@ struct PlanTomorrowView: View {
                     Text(quest.name).font(.prometheus(13, .bold)).foregroundStyle(Palette.ink)
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 12).padding(.vertical, 7).frame(minHeight: 32)
-                        .background(Palette.pillar("soul"), in: RoundedRectangle(cornerRadius: 16))
+                        .background(Palette.pillar("soul"), in: RoundedRectangle(cornerRadius: 18))
                 }.buttonStyle(.plain)
             }
             timeline(editable: false)
@@ -560,6 +599,8 @@ struct PlanBlockSheet: View {
     @Environment(\.dismiss) private var dismiss
     let edit: PlanBlockEdit
     let when: String
+    /// The wheel's earliest start: 7 AM, or now when planning today.
+    var earliest = 7 * 60
     let save: (String, String, Int?, Int) -> Void
     let delete: () -> Void
     @State private var name = ""
@@ -572,39 +613,27 @@ struct PlanBlockSheet: View {
     private var accent: Color { Palette.pillar(pillar) }
     private var accentInk: Color { ["soul", "todo"].contains(pillar) ? Palette.ink : .white }
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var wheelStart: Binding<Int?> { Binding { start } set: { if let value = $0 { start = value } } }
 
     var body: some View {
         PSheet(kicker: TodayFormat.headDate(when) + " · " + TodayFormat.time(start) + "–" + TodayFormat.time(start + length),
                title: edit.isNew ? "Add block" : "Edit block") {
             PField(label: "Name", text: $name, prompt: "What is it?")
             PSectionLabel(text: "Pillar")
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 ForEach(["mind", "body", "soul", "todo"], id: \.self) { item in
                     Button { pillar = item } label: {
-                        Text(item == "todo" ? "To-do" : item.capitalized).frame(maxWidth: .infinity)
+                        Text(item == "todo" ? "To-do" : item.capitalized).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
                     }.buttonStyle(PrometheusTile(selected: pillar == item, fill: Palette.pillar(item),
                                                  ink: ["soul", "todo"].contains(item) ? Palette.ink : .white))
                         .accessibilityAddTraits(pillar == item ? .isSelected : [])
                 }
             }
             .sensoryFeedback(.selection, trigger: pillar)
-            PSectionLabel(text: "Starts")
-            HStack {
-                PRoundAction(label: "15 minutes earlier", systemImage: "minus") { start = max(0, start - 15) }
-                DatePicker("Starts", selection: startTime, displayedComponents: .hourAndMinute)
-                    .labelsHidden().frame(maxWidth: .infinity)
-                PRoundAction(label: "15 minutes later", systemImage: "plus") { start = min(PlanMath.lastMinute - length, start + 15) }
-            }
-            .padding(.horizontal, 6).frame(minHeight: 56)
-            .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
             PSectionLabel(text: "How long")
-            stepper(TodayFormat.length(length)) { length = max(PlanMath.minLength, length - 15) } plus: { length = min(PlanMath.maxLength, length + 15) }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 6)], spacing: 6) {
-                ForEach([15, 30, 45, 60, 90, 120], id: \.self) { value in
-                    Button { length = value } label: { Text(TodayFormat.length(value)).frame(maxWidth: .infinity) }
-                        .buttonStyle(PrometheusTile(selected: length == value, fill: accent, ink: accentInk))
-                }
-            }
+            PTimeBoxes(length: $length, fill: accent, ink: accentInk)
+            PSectionLabel(text: "Starts")
+            PTimeWheel(start: wheelStart, range: earliest ... max(earliest, PlanMath.lastMinute - length))
             if !edit.isNew {
                 Button(confirmDelete ? "Tap again to delete" : "Delete") {
                     if confirmDelete { delete(); dismiss() } else { confirmDelete = true }
@@ -625,31 +654,9 @@ struct PlanBlockSheet: View {
             ready = true
             name = edit.name
             pillar = edit.pillar
-            start = edit.start ?? 9 * 60
+            start = edit.start ?? max(earliest, 9 * 60)
             length = edit.length
         }
-    }
-
-    /// The start as a clock time for the picker; picked times snap to the quarter hour.
-    private var startTime: Binding<Date> {
-        Binding {
-            Calendar.current.date(bySettingHour: (start / 60) % 24, minute: start % 60, second: 0, of: Date()) ?? Date()
-        } set: { date in
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-            var minutes = PlanMath.snap((parts.hour ?? 0) * 60 + (parts.minute ?? 0))
-            if minutes < 4 * 60 { minutes += 1440 }   // after midnight belongs to the same app day
-            start = min(PlanMath.lastMinute - length, minutes)
-        }
-    }
-
-    private func stepper(_ value: String, minus: @escaping () -> Void, plus: @escaping () -> Void) -> some View {
-        HStack {
-            PRoundAction(label: "15 minutes less", systemImage: "minus", action: minus)
-            Text(value).font(.prometheusBodyBold).frame(maxWidth: .infinity)
-            PRoundAction(label: "15 minutes more", systemImage: "plus", action: plus)
-        }
-        .padding(.horizontal, 6).frame(minHeight: 56)
-        .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
     }
 }
 
@@ -671,7 +678,7 @@ struct DayFullSheet: View {
     let undo: () -> Void
 
     var body: some View {
-        PSheet(kicker: "Runs past 10 PM", title: "Day's full", detents: [.medium, .large]) {
+        PSheet(kicker: "Runs past 10 PM", title: "Day's full") {
             Text((full.ids.count == 1 ? "This now runs into your wind-down. Move it to " : "These now run into your wind-down. Move them to ")
                  + TodayFormat.headDate(nextDay) + ", or undo the change.")
                 .font(.prometheusBody).foregroundStyle(Palette.muted)

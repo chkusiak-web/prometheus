@@ -97,4 +97,56 @@ final class PlanMathTests: XCTestCase {
         XCTAssertEqual(PlanMath.nextSlot(in: plan), 480)
         XCTAssertEqual(PlanMath.nextSlot(in: plan, skipped: [480]), 540)
     }
+
+    // MARK: Carry unfinished
+
+    func testCarryTakesOnlyWhatIsAlreadyOverOrUntimed() {
+        let today = [block("read", 600, 30), block("walk", 780, 30), block("call", 1200, 30),
+                     block("done", 480, 30, done: true), block("cal", 540, 60, fixed: true), block("untimed", nil, 15)]
+        // Planning tomorrow at noon: the 10 AM read is over; the 1 PM walk and 8 PM call are still to come.
+        XCTAssertEqual(Set(PlanMath.carryable(today, now: 720).compactMap(PlanMath.id)), ["read", "untimed"])
+        // Closing the day at 9 PM: the call is over too.
+        XCTAssertEqual(Set(PlanMath.carryable(today, now: 1260).compactMap(PlanMath.id)), ["read", "walk", "call", "untimed"])
+    }
+
+    func testCarriedTasksGoIntoFreeTimeTomorrowWithoutOverlaps() {
+        let carried = [block("read", 600, 30), block("gym", 1080, 60), block("untimed", nil, 15)]
+        let tomorrow = [block("run", 1080, 45), block("work", 420, 180)]
+        let plan = PlanMath.carry(carried, into: tomorrow)
+        XCTAssertEqual(plan.count, 5)
+        let at = starts(plan)
+        XCTAssertEqual(at["read"], 600, "its slot is free tomorrow, so it keeps it")
+        XCTAssertEqual(at["gym"], 630, "6 PM is taken by the run: the first free hour after work and the read")
+        XCTAssertEqual(at["untimed"], 690, "an untimed task takes the next free time")
+        let timed = plan.compactMap { b in PlanMath.start(b).map { ($0, $0 + PlanMath.length(b)) } }.sorted { $0.0 < $1.0 }
+        for (a, b) in zip(timed, timed.dropFirst()) { XCTAssertLessThanOrEqual(a.1, b.0, "no overlaps") }
+        XCTAssertEqual(PlanMath.carry(carried, into: plan).count, 5, "carrying twice adds nothing")
+    }
+
+    func testLockingInMovesCarriedTasksOffToday() {
+        let today = [block("read", 600, 30), block("gym", 1080, 60), block("done", 480, 30, done: true)]
+        // The plan kept "read" but "gym" was deleted from it before locking in.
+        let plan = PlanMath.carry([today[0]], into: [])
+        let left = PlanMath.leavingCarried(today, plan: plan)
+        XCTAssertEqual(left.compactMap(PlanMath.id), ["gym", "done"], "only what landed on tomorrow leaves today")
+    }
+
+    // MARK: Hero + goals tray
+
+    func testEveryGoalIsOfferedWithItsOwnPillarAndLength() {
+        let goals: [[String: Any]] = [["id": "g1", "name": "10,000 steps", "pillar": "body", "len": 60],
+                                      ["id": "g2", "name": "Write 500 words", "pillar": "mind", "len": 45]]
+        let offers = PlanMath.offers(hero: "Finish a book this week", goals: goals, planned: [])
+        XCTAssertEqual(offers.map(\.name), ["Finish a book this week", "10,000 steps", "Write 500 words"])
+        XCTAssertEqual(offers[1], PlanMath.Offer(name: "10,000 steps", pillar: "body", length: 60, goalID: "g1"))
+        XCTAssertEqual(offers[2].length, 45)
+        XCTAssertEqual(offers[2].pillar, "mind")
+        // A goal that is also the Hero quest is offered once, first, with the goal's length.
+        let same = PlanMath.offers(hero: "10,000 steps", goals: goals, planned: [])
+        XCTAssertEqual(same.map(\.name), ["10,000 steps", "Write 500 words"])
+        XCTAssertTrue(same[0].hero)
+        XCTAssertEqual(same[0].length, 60)
+        // Already planned: not offered again.
+        XCTAssertEqual(PlanMath.offers(hero: nil, goals: goals, planned: [["name": "10,000 steps"]]).map(\.name), ["Write 500 words"])
+    }
 }

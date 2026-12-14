@@ -9,7 +9,6 @@ struct PSheet<Content: View, Footer: View>: View {
     @Environment(\.dismiss) private var dismiss
     let kicker: String
     let title: String
-    var detents: Set<PresentationDetent> = [.large]
     var background: Color = Palette.paper
     @ViewBuilder var content: Content
     @ViewBuilder var footer: Footer
@@ -40,16 +39,14 @@ struct PSheet<Content: View, Footer: View>: View {
         }
         .foregroundStyle(Palette.ink).tint(Palette.ink)
         .presentationBackground(background)
-        .presentationDetents(detents)
-        .presentationDragIndicator(.visible)
+        .popupSize()
     }
 }
 
 extension PSheet where Footer == EmptyView {
-    init(kicker: String, title: String, detents: Set<PresentationDetent> = [.large], @ViewBuilder content: () -> Content) {
+    init(kicker: String, title: String, @ViewBuilder content: () -> Content) {
         self.kicker = kicker
         self.title = title
-        self.detents = detents
         self.content = content()
         self.footer = EmptyView()
     }
@@ -368,5 +365,85 @@ struct PPill: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
         .sensoryFeedback(.selection, trigger: on)
+    }
+}
+
+// MARK: Time boxes and start wheel (shared by the block and task sheets)
+
+/// Length is set only with these boxes: 15 min to 2 h. No -/+ stepper.
+struct PTimeBoxes: View {
+    @Binding var length: Int
+    var fill: Color = Palette.ink
+    var ink: Color = .white
+    static let values = [15, 30, 45, 60, 90, 120]
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+            ForEach(Self.values, id: \.self) { value in
+                Button { length = value } label: {
+                    Text(TodayFormat.length(value)).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PrometheusTile(selected: length == value, fill: fill, ink: ink))
+                .accessibilityAddTraits(length == value ? .isSelected : [])
+            }
+        }
+        .sensoryFeedback(.selection, trigger: length)
+    }
+}
+
+/// Start time as a wheel in quarter hours. With `allowsNone`, the first row is "Not yet" (nil).
+struct PTimeWheel: View {
+    @Binding var start: Int?
+    let range: ClosedRange<Int>
+    var allowsNone = false
+
+    private var values: [Int] {
+        let first = (range.lowerBound + PlanMath.step - 1) / PlanMath.step * PlanMath.step
+        var out = first <= range.upperBound ? Array(stride(from: first, through: range.upperBound, by: PlanMath.step)) : []
+        // Keep an existing off-grid or out-of-range start selectable.
+        if let start, !out.contains(start) { out.append(start); out.sort() }
+        return out
+    }
+
+    var body: some View {
+        Picker("Starts", selection: $start) {
+            if allowsNone { Text("Not yet").tag(Int?.none) }
+            ForEach(values, id: \.self) { Text(TodayFormat.time($0)).tag(Int?.some($0)) }
+        }
+        .pickerStyle(.wheel)
+        .frame(maxWidth: .infinity).frame(height: 130).clipped()
+        .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
+        .sensoryFeedback(.selection, trigger: start)
+    }
+}
+
+
+// MARK: Pop-up sheets: one size everywhere
+
+extension View {
+    /// Every pop-up card in the app is exactly 60% of the screen: no other height, and it never grows.
+    /// Content that doesn't fit scrolls inside it.
+    func popupSize() -> some View {
+        presentationDetents([.fraction(0.6)])
+            .presentationDragIndicator(.visible)
+            .presentationContentInteraction(.scrolls)
+    }
+
+    /// `.sheet`, always at the shared pop-up size. Use this instead of `.sheet` for every pop-up.
+    func popupSheet<Content: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+                                   @ViewBuilder content: @escaping () -> Content) -> some View {
+        sheet(isPresented: isPresented, onDismiss: onDismiss) { content().popupSize() }
+    }
+
+    func popupSheet<Item: Identifiable, Content: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
+                                                       @ViewBuilder content: @escaping (Item) -> Content) -> some View {
+        sheet(item: item, onDismiss: onDismiss) { content($0).popupSize() }
+    }
+}
+
+extension View {
+    /// The whole row does what its round button does, not just the button. VoiceOver keeps the button.
+    func rowTap(_ action: @escaping () -> Void) -> some View {
+        contentShape(RoundedRectangle(cornerRadius: 14)).onTapGesture(perform: action)
     }
 }

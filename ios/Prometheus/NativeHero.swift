@@ -56,7 +56,7 @@ struct NativeHeroView: View {
             }
             dashboard
         }
-        .sheet(item: $panel) { selected in
+        .popupSheet(item: $panel) { selected in
             Group {
                 switch selected {
                 case .quest: questEditor
@@ -72,7 +72,7 @@ struct NativeHeroView: View {
                 case .mind, .body, .soul: detail(selected)
                 }
             }
-            .sheet(item: $goalTarget) { target in
+            .popupSheet(item: $goalTarget) { target in
                 GoalEditor(log: log, goal: target.index) { goalTarget = nil }
             }
         }
@@ -269,7 +269,7 @@ struct NativeHeroView: View {
         let value = selected == .mind ? current.mind : selected == .body ? current.body : current.soul
         let before = selected == .mind ? prior.mind : selected == .body ? prior.body : prior.soul
         let delta = Int(((value - before) * 100).rounded())
-        return PSheet(kicker: "This week", title: selected.rawValue, detents: [.medium, .large]) {
+        return PSheet(kicker: "This week", title: selected.rawValue) {
             PStat(value: value.formatted(.percent.precision(.fractionLength(0))), label: selected.rawValue + " score",
                   delta: "\(delta >= 0 ? "↑" : "↓")\(abs(delta))% vs last week",
                   deltaColor: delta >= 0 ? Color(hex: "#13A06F") : Palette.ember, size: 56)

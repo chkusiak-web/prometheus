@@ -16,7 +16,7 @@ private struct ActivitySheet: View {
 
     var body: some View {
         let category = HabitCatalog.current?.cats.first { $0.areas.contains { $0.n == name } }
-        return PSheet(kicker: category?.n ?? "Soul quest", title: name, detents: [.fraction(0.7), .large]) {
+        return PSheet(kicker: category?.n ?? "Soul quest", title: name) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     PRow(title: item.0, meta: TodayFormat.length(item.1), divided: true) {
@@ -120,8 +120,8 @@ struct NativeMindView: View {
                 MindJournalButton { journaling = true }
             }
         }
-        .sheet(isPresented: $journaling) { JournalSheet(log: log, day: today) }
-        .sheet(isPresented: Binding(get: { area != nil }, set: { if !$0 { area = nil } })) {
+        .popupSheet(isPresented: $journaling) { JournalSheet(log: log, day: today) }
+        .popupSheet(isPresented: Binding(get: { area != nil }, set: { if !$0 { area = nil } })) {
             if let area {
                 let templates = (HabitCatalog.current?.tasks[area] ?? []).map { ($0.name, $0.minutes) }
                 ActivitySheet(log: log, name: area, pillar: "mind", templates: templates)
@@ -451,13 +451,13 @@ struct NativeSoulView: View {
             }
             .bleedCard()
         }
-        .sheet(isPresented: Binding(get: { trait != nil }, set: { if !$0 { trait = nil } })) {
+        .popupSheet(isPresented: Binding(get: { trait != nil }, set: { if !$0 { trait = nil } })) {
             if let trait {
                 let quests = log.questRotation(trait).map { ($0.text, ["S": 15, "M": 30, "L": 60][$0.size] ?? 30) }
                 ActivitySheet(log: log, name: trait, pillar: "soul", templates: quests)
             }
         }
-        .sheet(isPresented: $triangle) { CloseDayView(log: log, triangleOnly: true) }
+        .popupSheet(isPresented: $triangle) { CloseDayView(log: log, triangleOnly: true) }
     }
     private func questCard(title: String, name: String, done: @escaping () -> Void, skip: @escaping () -> Void,
                            stack: (() -> Void)? = nil) -> some View {

@@ -29,7 +29,6 @@ struct AgendaEdit: View {
         if block != nil { return "Edit block" }
         return source == BodyDate.today ? "Add to today" : "Add to tomorrow"
     }
-    private let durations = [15, 30, 45, 60, 90, 120]
 
     private var slots: [Int] {
         let busy = log.blocks(destination).compactMap { item -> Range<Int>? in
@@ -63,6 +62,11 @@ struct AgendaEdit: View {
             }.prefix(5).map { $0 }
     }
 
+    /// Earliest start the wheel offers: now (next quarter hour) today, 5 AM on other days.
+    private var firstMinute: Int {
+        destination == BodyDate.today ? max(300, PlanMath.planStart(now: NativeLog.appMinutes)) : 300
+    }
+
     private var accent: Color { Palette.pillar(pillar) }
     private var accentInk: Color { pillar == "soul" ? Palette.ink : .white }
     private var kicker: String {
@@ -71,16 +75,13 @@ struct AgendaEdit: View {
     }
 
     var body: some View {
-        PSheet(kicker: kicker, title: title, detents: block == nil && pillar == nil ? [.medium, .large] : [.large]) {
+        PSheet(kicker: kicker, title: title) {
             PSectionLabel(text: "Pillar")
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 ForEach(["mind", "body", "soul", "todo"], id: \.self) { item in
                     Button { withAnimation(.smooth(duration: 0.2)) { pillar = item } } label: {
-                        HStack(spacing: 8) {
-                            Circle().fill(Palette.pillar(item)).frame(width: 8, height: 8)
-                                .opacity(pillar == item ? 0 : 1)
-                            Text(item == "todo" ? "To-do" : item.capitalized)
-                        }.frame(maxWidth: .infinity)
+                        Text(item == "todo" ? "To-do" : item.capitalized)
+                            .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
                     }.buttonStyle(PrometheusTile(selected: pillar == item, fill: Palette.pillar(item),
                                                  ink: item == "soul" ? Palette.ink : .white))
                         .accessibilityAddTraits(pillar == item ? .isSelected : [])
@@ -107,14 +108,12 @@ struct AgendaEdit: View {
                     }
                 }
                 PSectionLabel(text: "How long")
-                choices(Array(Set(durations + [length])).sorted(), selected: length, label: { "\($0) min" }) { length = $0 }
+                PTimeBoxes(length: $length, fill: accent, ink: accentInk)
                 if block != nil {
                     DatePicker("Date", selection: $day, displayedComponents: .date).font(.prometheusBody)
                 }
-                PSectionLabel(text: destination == BodyDate.today ? "Free today" : "Free slots")
-                choices(Array(Set(slots + [start].compactMap { $0 })).sorted(),
-                        selected: start, label: AgendaEdit.timeLabel) { start = $0 }
-                Button("Not yet") { start = nil }.buttonStyle(PrometheusTile(selected: start == nil, fill: accent, ink: accentInk))
+                PSectionLabel(text: "Starts")
+                PTimeWheel(start: $start, range: firstMinute ... max(firstMinute, PlanMath.lastMinute - length), allowsNone: true)
                 if block != nil {
                     HStack {
                         Button("Duplicate") { save(copy: true) }
@@ -143,17 +142,8 @@ struct AgendaEdit: View {
             name = block?.raw["name"] as? String ?? activity?.name ?? ""
             pillar = block?.raw["pillar"] as? String ?? activity?.pillar
             length = min(360, max(5, block?.raw["len"] as? Int ?? activity?.minutes ?? 30))
-        }
-    }
-
-    private func choices(_ values: [Int], selected: Int?, label: @escaping (Int) -> String,
-                         action: @escaping (Int) -> Void) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], spacing: 6) {
-            ForEach(values, id: \.self) { value in
-                Button { action(value) } label: { Text(label(value)).frame(maxWidth: .infinity) }
-                    .buttonStyle(PrometheusTile(selected: selected == value, fill: accent, ink: accentInk))
-                    .accessibilityAddTraits(selected == value ? .isSelected : [])
-            }
+            // A new block starts in the next free slot; the wheel moves it.
+            if block == nil { start = slots.first }
         }
     }
 

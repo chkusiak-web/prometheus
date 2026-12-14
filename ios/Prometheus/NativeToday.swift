@@ -111,36 +111,10 @@ struct NativeTodayView: View {
     private var blocks: [[String: Any]] { log.blocks(today) }
     private var closed: Bool { log.dayMap[today]?["closedAt"] != nil }
 
-    /// Week spoil: win all 7 days to earn it. Tap to pick the next one on your list.
-    /// Hidden once the week is settled (a day missed or all 7 won).
-    private var weekSpoilRow: some View {
-        let week = BodyDate.week(today)
-        let won = week.filter { $0 <= today && log.dayStatus($0).won }.count
-        let lost = week.contains { log.isLost($0) }
-        return Group {
-            if !lost, won < 7, let spoil = log.weekSpoil(week[0]) {
-                Button { log.rotateWeekSpoil(week[0]) } label: {
-                    HStack(spacing: 6) {
-                        Text("WEEK SPOIL").font(.prometheusLabel).foregroundStyle(Palette.muted)
-                        Text(spoil).font(.prometheusSmallBold).underline()
-                        Spacer()
-                        Text("\(won) of 7 won")
-                            .font(.prometheusCaption).foregroundStyle(Palette.muted)
-                    }
-                    .padding(.horizontal, 4).frame(minHeight: 32)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Week spoil, \(spoil). \(won) of 7 days won. Tap to change.")
-            }
-        }
-    }
-
     var body: some View {
         let mins = NativeLog.appMinutes
         VStack(alignment: .leading, spacing: Spacing.block) {
             header
-            weekSpoilRow
             if BodyDate.today == BodyDate.reviewSunday(today),
                (log.root["bodyReviews"] as? [String: Any])?[today] == nil {
                 Button("Sunday review due") { review = true }.buttonStyle(PrometheusPill())
@@ -160,13 +134,13 @@ struct NativeTodayView: View {
         // Plan today: the Plan tomorrow screen for the rest of today, with the stack first in the tray.
         .fullScreenCover(isPresented: $planningToday) { PlanTomorrowView(log: log, forToday: true) }
         .fullScreenCover(isPresented: $planningTomorrow) { PlanTomorrowView(log: log) }
-        .sheet(item: $editing) { AgendaEdit(log: log, block: $0, source: today) }
+        .popupSheet(item: $editing) { AgendaEdit(log: log, block: $0, source: today) }
         .onChange(of: acting == nil) { _, closed in
             if closed, let next = pendingEdit { pendingEdit = nil; editing = next }
         }
-        .sheet(isPresented: $review) { BodyToolView(log: log, tool: .review) }
+        .popupSheet(isPresented: $review) { BodyToolView(log: log, tool: .review) }
         .fullScreenCover(isPresented: $closing) { CloseDayView(log: log) }
-        .sheet(item: $acting) { block in
+        .popupSheet(item: $acting) { block in
             BlockActions(block: block, done: { toggle(block.id) }, edit: { pendingEdit = block },
                          change: { change in log.updateBlocks(today) { change(&$0) } },
                          move: { day, minute in moveBlock(block.id, to: day, at: minute) })
@@ -458,8 +432,8 @@ struct NativeTodayView: View {
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.paper)
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .padding(.horizontal, -4)
+        // Same width, margins and corners as the cards above it.
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func timeline(_ timed: [[String: Any]], mins: Int, h0: Int, h1: Int) -> some View {
@@ -781,7 +755,7 @@ struct BlockActions: View {
         let pillar = block.raw["pillar"] as? String
         let kicker = [start.map { TodayFormat.time($0) + "–" + TodayFormat.time($0 + len) } ?? "Not yet timed",
                       TodayFormat.length(len), pillar == "todo" ? "To-do" : (pillar ?? "").capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
-        PSheet(kicker: kicker, title: block.raw["name"] as? String ?? "Block", detents: [.height(430), .large]) {
+        PSheet(kicker: kicker, title: block.raw["name"] as? String ?? "Block") {
             if moving {
                 BlockMovePicker(start: start ?? NativeLog.appMinutes, length: len) { day, minute in
                     move(day, minute); dismiss()
@@ -795,15 +769,18 @@ struct BlockActions: View {
                         PRow(title: "Move") {
                             PRoundAction(label: "Move", systemImage: "clock.arrow.circlepath") { moving = true }
                         }
+                        .rowTap { moving = true }
                     }
                     PRow(title: "Extend") {
                         PRoundAction(label: "Extend 15 minutes", systemImage: "plus") {
                             change { BlockActions.extend(block.id, by: 15, in: &$0) }; dismiss()
                         }
                     }
+                    .rowTap { change { BlockActions.extend(block.id, by: 15, in: &$0) }; dismiss() }
                     PRow(title: "Edit") {
                         PRoundAction(label: "Edit", systemImage: "pencil") { edit(); dismiss() }
                     }
+                    .rowTap { edit(); dismiss() }
                     PRow(title: confirmDelete ? "Tap again to delete" : "Delete",
                          fill: Palette.ember.opacity(confirmDelete ? 0.22 : 0.10)) {
                         PRoundAction(label: "Delete", systemImage: "trash", fill: Palette.ember) {

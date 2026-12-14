@@ -112,7 +112,8 @@ struct StackRow: View {
     @State private var held: String?
 
     var body: some View {
-        let items = log.stack.filter { !hidden.contains(TaskStack.id($0) ?? "") }
+        // Newest first, so a task just added shows next to "+ New".
+        let items = Array(log.stack.filter { !hidden.contains(TaskStack.id($0) ?? "") }.reversed())
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 Button { writing = true } label: {
@@ -141,7 +142,7 @@ struct StackRow: View {
         .frame(height: 44)
         .zIndex(dragging == nil ? 0 : 10)
         .sensoryFeedback(.impact(weight: .medium), trigger: lifts)
-        .sheet(isPresented: $writing) { NewStackTask(log: log) }
+        .popupSheet(isPresented: $writing) { NewStackTask(log: log) }
         .confirmationDialog("Delete “\(deleting?.label ?? "")” from the stack?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { target in
@@ -171,34 +172,103 @@ struct StackRow: View {
             // Letting go after a hold also ends a tap: that one is not a tap.
             if held == id { held = nil } else { place(id) }
         }
-        .gesture(
-            // Hold, then drag onto the timeline; hold and let go without moving to delete.
-            LongPressGesture(minimumDuration: 0.35)
-                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                .onChanged { value in
-                    guard case .second(true, let drag) = value else { return }
-                    if dragging == nil { dragging = (id, .zero); held = id; lifts += 1 }
-                    if let drag { dragging = (id, drag.translation) }
-                }
-                .onEnded { value in
-                    Task { try? await Task.sleep(for: .milliseconds(400)); if held == id { held = nil } }
-                    let moved = dragging.map { hypot($0.offset.width, $0.offset.height) > 12 } ?? false
-                    guard case .second(true, let drag) = value else { dragging = nil; return }
-                    if moved, let drag, let drop, drop(id, drag.location) {
-                        dragging = nil
-                    } else if !moved {
-                        dragging = nil
-                        deleting = (id, label)
-                    } else {
-                        withAnimation(.snappy) { dragging = nil }
-                    }
-                }
-        )
+        // Hold, then drag onto the timeline; hold and let go without moving to delete. A swipe that
+        // starts on a pill still scrolls the row: on iOS 18+ the hold is a UIKit long press, which the
+        // row's scrolling beats whenever the finger moves first.
+        .modifier(HoldToDrag(began: { holdBegan(id) },
+                             changed: { dragging = (id, $0) },
+                             ended: { holdEnded(id, label: label, translation: $0, location: $1) }))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("\(label), \(TodayFormat.length(TaskStack.minutes(item)))")
         .accessibilityHint("Places it in the next free slot. Touch and hold to drag it onto the timeline.")
         .accessibilityAction(named: "Delete") { log.removeFromStack(id) }
+    }
+}
+
+extension StackRow {
+    fileprivate func holdBegan(_ id: String) {
+        if dragging == nil { dragging = (id, .zero); held = id; lifts += 1 }
+    }
+
+    fileprivate func holdEnded(_ id: String, label: String, translation: CGSize?, location: CGPoint?) {
+        Task { try? await Task.sleep(for: .milliseconds(400)); if held == id { held = nil } }
+        guard dragging != nil else { return }
+        // Cancelled (the row scrolled, or the system took the touch): put it back, nothing else.
+        guard let translation else { withAnimation(.snappy) { dragging = nil }; return }
+        let moved = hypot(translation.width, translation.height) > 12
+        if moved, let location, let drop, drop(id, location) {
+            dragging = nil
+        } else if !moved {
+            dragging = nil
+            deleting = (id, label)
+        } else {
+            withAnimation(.snappy) { dragging = nil }
+        }
+    }
+}
+
+/// Touch and hold (0.35 s), then drag. Reports the drag's translation and, at the end, its location in
+/// global coordinates. Ended gets nil values when the hold never started.
+private struct HoldToDrag: ViewModifier {
+    let began: () -> Void
+    let changed: (CGSize) -> Void
+    let ended: (CGSize?, CGPoint?) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.gesture(HoldRecognizer(began: began, changed: changed, ended: ended))
+        } else {
+            content.gesture(
+                LongPressGesture(minimumDuration: 0.35)
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                    .onChanged { value in
+                        guard case .second(true, let drag) = value else { return }
+                        began()
+                        if let drag { changed(drag.translation) }
+                    }
+                    .onEnded { value in
+                        guard case .second(true, let drag) = value else { ended(nil, nil); return }
+                        ended(drag?.translation ?? .zero, drag?.location)
+                    }
+            )
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct HoldRecognizer: UIGestureRecognizerRepresentable {
+    let began: () -> Void
+    let changed: (CGSize) -> Void
+    let ended: (CGSize?, CGPoint?) -> Void
+
+    final class Coordinator { var start: CGPoint = .zero }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0.35
+        recognizer.allowableMovement = 10
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        let point = recognizer.location(in: nil)
+        let translation = CGSize(width: point.x - context.coordinator.start.x, height: point.y - context.coordinator.start.y)
+        switch recognizer.state {
+        case .began:
+            context.coordinator.start = point
+            began()
+        case .changed:
+            changed(translation)
+        case .ended:
+            ended(translation, point)
+        case .cancelled, .failed:
+            ended(nil, nil)
+        default:
+            break
+        }
     }
 }
 
@@ -215,7 +285,7 @@ struct NewStackTask: View {
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        PSheet(kicker: "Task stack", title: "New task", detents: [.height(400), .large]) {
+        PSheet(kicker: "Task stack", title: "New task") {
             TextField("What needs doing?", text: $name)
                 .font(.prometheusBody).padding(.horizontal, 14).frame(minHeight: 52)
                 .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
@@ -227,11 +297,9 @@ struct NewStackTask: View {
                           onInk: value == "soul" ? Palette.ink : .white) { pillar = value }
                 }
             }
-            HStack(spacing: 6) {
-                ForEach([15, 30, 60], id: \.self) { value in
-                    PPill(title: TodayFormat.length(value), on: minutes == value) { minutes = value }
-                }
-            }
+            PSectionLabel(text: "How long")
+            PTimeBoxes(length: $minutes, fill: pillar == "todo" ? Palette.ink : Palette.pillar(pillar),
+                       ink: pillar == "soul" ? Palette.ink : .white)
         } footer: {
             PPrimaryButton(title: "Add to stack", enabled: !trimmed.isEmpty, action: save)
         }

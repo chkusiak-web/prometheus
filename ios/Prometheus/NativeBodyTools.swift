@@ -208,7 +208,7 @@ struct BodyToolView: View {
     private var sleepSheet: some View {
         let bed = BodyDate.minutes(bedtime), up = BodyDate.minutes(wake)
         let length = (up - bed + 1440) % 1440
-        return PSheet(kicker: "Body", title: "Sleep", detents: [.large]) {
+        return PSheet(kicker: "Body", title: "Sleep") {
             PStat(value: "\(length / 60)H \(length % 60)M", label: "Time asleep", size: 56)
             datePicker.font(.prometheusSmall)
             VStack(spacing: 0) {
@@ -268,7 +268,7 @@ struct BodyToolView: View {
         }
         .padding(16).padding(.top, 10).foregroundStyle(Palette.ink)
         .presentationBackground(Palette.paper)
-        .presentationDetents([.height(380), .large])
+        
     }
 
     private var reviewForm: some View {
