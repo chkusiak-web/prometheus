@@ -835,20 +835,16 @@ struct TrainingSchedule: View {
         let saved = saved
         let active = active
         let week = displayedWeek
-        return PSheet(kicker: "Training · 52 weeks", title: "Body plan") {
-            HStack(spacing: 10) {
-                PRoundAction(label: "Previous week", systemImage: "chevron.left", fill: Palette.bone, ink: Palette.ink) {
-                    self.week = max(0, week - 1)
-                }
-                .opacity(week == 0 ? 0.35 : 1).disabled(week == 0)
-                Text(week == 52 ? "Day 365" : "Week \(week + 1)").font(Archivo.display(28))
-                    .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
-                PRoundAction(label: "Next week", systemImage: "chevron.right", fill: Palette.bone, ink: Palette.ink) {
-                    self.week = min(52, week + 1)
-                }
-                .opacity(week == 52 ? 0.35 : 1).disabled(week == 52)
+        let current = max(0, (ordered.lastIndex { dates[$0] <= today } ?? 0) / 7)
+        return PSheetShell {
+            HStack(alignment: .bottom, spacing: 0) {
+                PSheetTitle(kicker: week == 52 ? "Body · day 365" : "Body · week \(week + 1)",
+                            title: week == current ? "This week" : week == 52 ? "Last day" : "Week \(week + 1)")
+                Spacer(minLength: 4)
+                weekButton("Previous week", "chevron.left", to: week - 1)
+                weekButton("Next week", "chevron.right", to: week + 1)
             }
-            .padding(.bottom, 4)
+        } content: {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(ordered.dropFirst(week * 7).prefix(7)), id: \.self) { index in
                     if let session = NativeTraining.session(index) {
@@ -856,13 +852,15 @@ struct TrainingSchedule: View {
                                    canSwap: log.root["bodyWeek"] != nil && !saved.contains(index) && index != active)
                     }
                 }
-                Rectangle().fill(Palette.stone).frame(height: 1)
+                let run = TaskStack.Source.own(pillar: "body", sub: "Cardio")
+                StackListRow(title: "Easy run", meta: "Any day · 30 min", added: log.isStacked("Easy run", source: run)) {
+                    log.addToStack("Easy run", pillar: "body", source: run, minutes: 30)
+                }
             }
-        }
+        } footer: { EmptyView() }
         .stackToast()
         .popupSheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
             PSheet(kicker: NativeTraining.session(selected ?? 0)?.name ?? "Session", title: "Swap dates") {
-                Text("Trade days with another session that isn\u{2019}t done yet.").font(.prometheusSmall).foregroundStyle(Palette.muted)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(ordered.filter { dates[$0] >= today && $0 != selected && !saved.contains($0) && $0 != active }, id: \.self) { target in
                         PRow(title: NativeTraining.session(target)?.name ?? "Session", meta: TodayFormat.headDate(dates[target]), divided: true) {
@@ -884,34 +882,40 @@ struct TrainingSchedule: View {
 
     @State private var open: Set<Int> = []
 
+    private func weekButton(_ label: String, _ image: String, to target: Int) -> some View {
+        Button { week = target } label: {
+            Image(systemName: image).font(.system(size: 13, weight: .bold))
+                .frame(width: 32, height: 32).background(Palette.bone, in: Circle())
+                .frame(width: 40, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
+        .opacity((0...52).contains(target) ? 1 : 0.35).disabled(!(0...52).contains(target))
+    }
+
+    private static func minutes(_ session: TrainingDay) -> Int {
+        guard case .lift(let name, _) = session else { return 30 }
+        return name.localizedCaseInsensitiveContains("accessories") ? 45 : 60
+    }
+
+    private static func shortDate(_ key: String) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEE d"
+        return formatter.string(from: BodyDate.date(key) ?? Date())
+    }
+
+    /// Tap a row to see the session and swap its date; "+" sends it to the stack.
     private func sessionRow(_ session: TrainingDay, index: Int, date: String, done: Bool, canSwap: Bool) -> some View {
         let expanded = open.contains(index)
+        let source = TaskStack.Source.workout(session: index)
+        let minutes = Self.minutes(session)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Button {
-                    withAnimation(.smooth(duration: 0.2)) { if expanded { open.remove(index) } else { open.insert(index) } }
-                } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(session.name).font(.prometheusSmallSemibold).lineLimit(2)
-                            Text(TodayFormat.headDate(date) + (done ? " · Done" : ""))
-                                .font(.prometheusCaption).foregroundStyle(done ? TodayPalette.green : Palette.muted)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.muted)
-                            .rotationEffect(.degrees(expanded ? 180 : 0))
-                    }
-                    .frame(minHeight: 64).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(expanded ? "Hides the session" : "Shows the session")
-                // Send this session to the task stack, to drop into a day later.
-                StackAddButton(label: session.name) {
-                    let minutes: Int
-                    if case .lift = session { minutes = 60 } else { minutes = 30 }
-                    log.addToStack(session.name, pillar: "body", source: .workout(session: index), minutes: minutes)
-                }
+            StackListRow(title: session.name,
+                         meta: Self.shortDate(date) + " · " + (done ? "Done" : TodayFormat.length(minutes)),
+                         added: log.isStacked(session.name, source: source),
+                         tap: { withAnimation(.smooth(duration: 0.2)) { if expanded { open.remove(index) } else { open.insert(index) } } }) {
+                log.addToStack(session.name, pillar: "body", source: source, minutes: minutes)
             }
+            .accessibilityHint(expanded ? "Hides the session" : "Shows the session")
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
                     switch session {
@@ -937,10 +941,9 @@ struct TrainingSchedule: View {
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
-                .padding(.bottom, 12)
+                .padding(.vertical, 12)
             }
         }
-        .overlay(alignment: .top) { Rectangle().fill(Palette.stone).frame(height: 1) }
     }
 
 }

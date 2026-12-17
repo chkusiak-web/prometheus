@@ -154,28 +154,15 @@ enum PlanMath {
         }
     }
 
-    /// Adds carried blocks to a plan, keeping their ids. A block keeps its time when that slot is free;
-    /// otherwise it goes into the first free time from `from` that fits it, never overlapping another
-    /// block; untimed (for the tray) only when the day has no room. Blocks already there are skipped.
-    static func carry(_ carried: [[String: Any]], into plan: [[String: Any]], from: Int = 7 * 60) -> [[String: Any]] {
-        var out = plan
-        for block in carried {
-            guard let blockID = id(block), !out.contains(where: { id($0) == blockID }) else { continue }
-            var copy = block
-            copy["done"] = false
-            copy.removeValue(forKey: "doneAt")
-            let len = length(copy)
-            let wanted = start(copy).map { max($0, from) }
-            if let wanted, wanted + len <= windDown, fits(wanted, len, in: out) {
-                copy["start"] = wanted
-            } else if let slot = freeTime(in: out, length: len, from: from) {
-                copy["start"] = slot
-            } else {
-                copy.removeValue(forKey: "start")
-            }
-            out.append(copy)
-        }
-        return sorted(out)
+    /// The block an unfinished task becomes on tomorrow's plan: same id, tagged so the plan can say
+    /// where it came from, not done.
+    static func carried(_ block: [String: Any], start: Int) -> [String: Any] {
+        var copy = block
+        copy["done"] = false
+        copy.removeValue(forKey: "doneAt")
+        copy["carried"] = true
+        copy["start"] = start
+        return copy
     }
 
     /// Whether `length` minutes from `start` overlap no timed block.
@@ -199,35 +186,24 @@ enum PlanMath {
         }
     }
 
-    // MARK: Hero + goals tray
+    // MARK: Moving a block
 
-    struct Offer: Equatable {
-        let name: String
-        let pillar: String
-        let length: Int
-        var hero = false
-        var goalID: String? = nil
-    }
+    struct Pick: Equatable { let name: String; let start: Int }
 
-    /// What the Hero + goals tray offers: the week's Hero quest, then every long-term goal with its own
-    /// pillar and length. A goal with the quest's name is offered once, as the goal. Anything already
-    /// in the plan (by name) is left out.
-    static func offers(hero: String?, goals: [[String: Any]], planned: [[String: Any]]) -> [Offer] {
-        var out: [Offer] = []
-        for goal in goals {
-            guard let name = (goal["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
-                  !out.contains(where: { $0.name == name }) else { continue }
-            out.append(Offer(name: name, pillar: goal["pillar"] as? String ?? "todo",
-                             length: min(maxLength, max(minLength, goal["len"] as? Int ?? 30)),
-                             hero: name == hero, goalID: goal["id"] as? String))
+    /// The quick picks on the Move sheet, each a free time that fits the whole task. `same` is the
+    /// block's own time, offered on another day. Picks whose part of the day is over, or that repeat
+    /// an earlier one, are left out.
+    static func picks(in blocks: [[String: Any]], length: Int, today: Bool, from: Int, same: Int?) -> [Pick] {
+        func free(_ at: Int) -> Int? { at < from ? nil : freeTime(in: blocks, length: length, from: at) }
+        var out: [Pick] = []
+        func add(_ name: String, _ start: Int?) {
+            if let start, !out.contains(where: { $0.start == start }) { out.append(Pick(name: name, start: start)) }
         }
-        if let hero, !hero.isEmpty, !out.contains(where: { $0.name == hero }) {
-            out.insert(Offer(name: hero, pillar: "todo", length: 30, hero: true), at: 0)
-        } else if let index = out.firstIndex(where: { $0.hero }), index > 0 {
-            out.insert(out.remove(at: index), at: 0)
-        }
-        let used = Set(planned.compactMap { $0["name"] as? String })
-        return out.filter { !used.contains($0.name) }
+        add(today ? "Next free" : "First free", free(from))
+        if today { add("After lunch", free(13 * 60)) }
+        else { add("Same time", same.flatMap { fits($0, length, in: blocks) ? $0 : nil }) }
+        add("Evening", free(18 * 60))
+        return out
     }
 
     /// Where planning the rest of today starts: now, rounded up to the next quarter hour.
@@ -236,11 +212,9 @@ enum PlanMath {
         (max(0, now) + step - 1) / step * step
     }
 
-    /// Next free 30-minute slot from 7 AM, skipping `skipped` starts; where a tapped pill lands.
+    /// Next free quarter hour from 7 AM, skipping `skipped` ones: where the dashed marker sits.
     static func nextSlot(in blocks: [[String: Any]], from first: Int = 7 * 60, skipped: Set<Int> = []) -> Int? {
-        let busy = blocks.compactMap { b in start(b).map { $0 ..< $0 + length(b) } }
-        return stride(from: first, through: windDown - 30, by: 30).first { s in
-            !skipped.contains(s) && !busy.contains { $0.overlaps(s ..< s + 30) }
-        }
+        guard first <= windDown - step else { return nil }
+        return stride(from: first, through: windDown - step, by: step).first { !skipped.contains($0) && fits($0, step, in: blocks) }
     }
 }

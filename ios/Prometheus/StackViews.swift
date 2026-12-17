@@ -20,6 +20,11 @@ extension NativeLog {
         return false
     }
 
+    /// Whether this task, from this source, is waiting in the stack.
+    func isStacked(_ label: String, source: TaskStack.Source) -> Bool {
+        stack.contains { TaskStack.Source($0["source"]) == source && TaskStack.label($0) == label }
+    }
+
     func removeFromStack(_ id: String) {
         update { root in
             var stack = TaskStack.items(root)
@@ -80,139 +85,91 @@ extension View {
     func stackToast(bottom: CGFloat = 16) -> some View { modifier(StackToast(bottom: bottom)) }
 }
 
-/// The round "+" that sends a task row to the stack.
+/// The round "+" that sends a task row to the stack. A tick once the task is in there.
 struct StackAddButton: View {
     let label: String
-    var fill: Color = Palette.ink
-    var ink: Color = .white
+    var added = false
     let action: () -> Void
 
     var body: some View {
-        PRoundAction(label: "Add \(label) to stack", systemImage: "plus", fill: fill, ink: ink, action: action)
+        Button(action: action) {
+            Image(systemName: added ? "checkmark" : "plus").font(.system(size: 15, weight: .bold))
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(added ? Palette.ink : .white)
+                .frame(width: 40, height: 40)
+                .background(added ? Palette.bone : Palette.ink, in: Circle())
+                .frame(width: 48, height: 48).contentShape(Circle())
+        }
+        .buttonStyle(.plain).disabled(added)
+        .accessibilityLabel(added ? "\(label), in your stack" : "Add \(label) to stack")
     }
 }
 
-// MARK: The pill row
-
-/// The stack as a pill row: "+ New" first, then each task in its pillar color.
-/// Tap a pill to place it in the next free slot. Touch and hold, then drag it onto the timeline
-/// to place it at a time (`drop` gets the global point; it returns false to send the pill back).
-/// Touch and hold without moving to delete it.
-struct StackRow: View {
-    let log: NativeLog
-    var dark = false
-    /// Tasks already placed in an unsaved plan (Plan tomorrow); hidden here.
-    var hidden: Set<String> = []
-    let place: (String) -> Void
-    var drop: ((String, CGPoint) -> Bool)? = nil
-    @State private var writing = false
-    @State private var dragging: (id: String, offset: CGSize)?
-    @State private var deleting: (id: String, label: String)?
-    @State private var lifts = 0
-    @State private var held: String?
+/// A row in a paper list sheet: name, an optional small line under it, a trailing "+", a hairline below.
+struct StackListRow: View {
+    let title: String
+    var meta: String? = nil
+    /// The pillar dot in front (Hero goals).
+    var dot: Color? = nil
+    var height: CGFloat = 56
+    let added: Bool
+    var tap: (() -> Void)? = nil
+    let add: () -> Void
 
     var body: some View {
-        // Newest first, so a task just added shows next to "+ New".
-        let items = Array(log.stack.filter { !hidden.contains(TaskStack.id($0) ?? "") }.reversed())
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Button { writing = true } label: {
-                    Text("+ New").font(.prometheus(13, .bold))
-                        .padding(.horizontal, 14).frame(minHeight: 36)
-                        .foregroundStyle(dark ? .white : Palette.ink)
-                        .overlay(Capsule().strokeBorder(dark ? .white.opacity(0.4) : Palette.ink.opacity(0.5),
-                                                        style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                        .frame(minHeight: 44).contentShape(Capsule())
+        HStack(spacing: 12) {
+            Button { tap?() } label: {
+                HStack(spacing: 12) {
+                    if let dot { Circle().fill(dot).frame(width: 10, height: 10) }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title).font(.paper15()).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                        if let meta { Text(meta).font(.paper13(500)).foregroundStyle(Palette.muted) }
+                    }
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("New task for the stack")
-                if items.isEmpty {
-                    Text("Your stack is empty. Tap + on any task.").font(.prometheusCaption)
-                        .foregroundStyle(dark ? TodayPalette.pastText : Palette.muted)
-                        .lineLimit(1)
-                }
-                ForEach(items.compactMap { item in TaskStack.id(item).map { ($0, item) } }, id: \.0) { id, item in
-                    pill(id: id, item: item)
-                }
+                .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
-            .padding(.horizontal, 2)
+            .buttonStyle(.plain).allowsHitTesting(tap != nil)
+            StackAddButton(label: title, added: added, action: add)
         }
-        .scrollClipDisabled()
-        .scrollDisabled(dragging != nil)
-        .frame(height: 44)
-        .zIndex(dragging == nil ? 0 : 10)
-        .sensoryFeedback(.impact(weight: .medium), trigger: lifts)
-        .popupSheet(isPresented: $writing) { NewStackTask(log: log) }
-        .confirmationDialog("Delete “\(deleting?.label ?? "")” from the stack?",
-                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible, presenting: deleting) { target in
-            Button("Delete", role: .destructive) { log.removeFromStack(target.id) }
-        }
-    }
-
-    private func pill(id: String, item: [String: Any]) -> some View {
-        let pillar = item["pillar"] as? String
-        let fill = pillar == "todo" || pillar == nil ? (dark ? Color.white.opacity(0.18) : Palette.muted) : Palette.pillar(pillar)
-        let ink: Color = pillar == "soul" ? Palette.ink : .white
-        let label = TaskStack.label(item)
-        let lifted = dragging?.id == id
-        return HStack(spacing: 6) {
-            Text(label).font(.prometheus(13, .bold)).lineLimit(1)
-            Text(TodayFormat.length(TaskStack.minutes(item))).font(.prometheus(11, .semibold)).opacity(0.8)
-        }
-        .padding(.horizontal, 14).frame(minHeight: 36)
-        .foregroundStyle(ink)
-        .background(fill, in: Capsule())
-        .frame(minHeight: 44).contentShape(Capsule())
-        .scaleEffect(lifted ? 1.06 : 1)
-        .shadow(color: .black.opacity(lifted ? 0.3 : 0), radius: 10, y: 6)
-        .offset(lifted ? dragging!.offset : .zero)
-        .zIndex(lifted ? 1 : 0)
-        .onTapGesture {
-            // Letting go after a hold also ends a tap: that one is not a tap.
-            if held == id { held = nil } else { place(id) }
-        }
-        // Hold, then drag onto the timeline; hold and let go without moving to delete. A swipe that
-        // starts on a pill still scrolls the row: on iOS 18+ the hold is a UIKit long press, which the
-        // row's scrolling beats whenever the finger moves first.
-        .modifier(HoldToDrag(began: { holdBegan(id) },
-                             changed: { dragging = (id, $0) },
-                             ended: { holdEnded(id, label: label, translation: $0, location: $1) }))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("\(label), \(TodayFormat.length(TaskStack.minutes(item)))")
-        .accessibilityHint("Places it in the next free slot. Touch and hold to drag it onto the timeline.")
-        .accessibilityAction(named: "Delete") { log.removeFromStack(id) }
+        .padding(.vertical, 4).frame(minHeight: height)
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.stone).frame(height: 1) }
     }
 }
 
-extension StackRow {
-    fileprivate func holdBegan(_ id: String) {
-        if dragging == nil { dragging = (id, .zero); held = id; lifts += 1 }
-    }
+// MARK: Tray pills
 
-    fileprivate func holdEnded(_ id: String, label: String, translation: CGSize?, location: CGPoint?) {
-        Task { try? await Task.sleep(for: .milliseconds(400)); if held == id { held = nil } }
-        guard dragging != nil else { return }
-        // Cancelled (the row scrolled, or the system took the touch): put it back, nothing else.
-        guard let translation else { withAnimation(.snappy) { dragging = nil }; return }
-        let moved = hypot(translation.width, translation.height) > 12
-        if moved, let location, let drop, drop(id, location) {
-            dragging = nil
-        } else if !moved {
-            dragging = nil
-            deleting = (id, label)
-        } else {
-            withAnimation(.snappy) { dragging = nil }
+/// One task pill in a planner's tray. Tap places it in the next free slot; touch and hold, then drag
+/// it onto the timeline. `outlined` is a task carried over from today.
+struct TrayPill: View {
+    let label: String
+    let minutes: Int
+    let pillar: String?
+    var outlined = false
+    var lifted = false
+
+    var body: some View {
+        let color = Palette.task(pillar)
+        HStack(spacing: 6) {
+            Text(label).font(.paper13()).lineLimit(1).minimumScaleFactor(0.85)
+            Text(TodayFormat.length(minutes)).font(.paper13(500)).opacity(0.8).lineLimit(1).layoutPriority(1)
         }
+        .padding(.horizontal, 13).frame(minHeight: 34)
+        .foregroundStyle(outlined ? .white : Palette.taskInk(pillar))
+        .background(outlined ? (lifted ? Palette.ink : .clear) : color, in: Capsule())
+        .overlay { if outlined { Capsule().strokeBorder(pillar == "todo" ? Color(hex: "#8B857C") : color, lineWidth: 1.5) } }
+        .rotationEffect(.degrees(lifted ? -3 : 0)).scaleEffect(lifted ? 1.06 : 1)
+        .shadow(color: .black.opacity(lifted ? 0.6 : 0), radius: 12, y: 10)
+        .contentShape(Capsule())
     }
 }
 
-/// Touch and hold (0.35 s), then drag. Reports the drag's translation and, at the end, its location in
-/// global coordinates. Ended gets nil values when the hold never started.
-private struct HoldToDrag: ViewModifier {
+/// Touch and hold (0.35 s), then drag. Reports the drag's translation and its location in global
+/// coordinates; both are nil at the end when the hold was cancelled. A swipe that starts on the view
+/// still scrolls: on iOS 18+ the hold is a UIKit long press, which scrolling beats when the finger moves first.
+struct HoldToDrag: ViewModifier {
     let began: () -> Void
-    let changed: (CGSize) -> Void
+    let changed: (CGSize, CGPoint) -> Void
     let ended: (CGSize?, CGPoint?) -> Void
 
     func body(content: Content) -> some View {
@@ -225,7 +182,7 @@ private struct HoldToDrag: ViewModifier {
                     .onChanged { value in
                         guard case .second(true, let drag) = value else { return }
                         began()
-                        if let drag { changed(drag.translation) }
+                        if let drag { changed(drag.translation, drag.location) }
                     }
                     .onEnded { value in
                         guard case .second(true, let drag) = value else { ended(nil, nil); return }
@@ -239,7 +196,7 @@ private struct HoldToDrag: ViewModifier {
 @available(iOS 18.0, *)
 private struct HoldRecognizer: UIGestureRecognizerRepresentable {
     let began: () -> Void
-    let changed: (CGSize) -> Void
+    let changed: (CGSize, CGPoint) -> Void
     let ended: (CGSize?, CGPoint?) -> Void
 
     final class Coordinator { var start: CGPoint = .zero }
@@ -261,7 +218,7 @@ private struct HoldRecognizer: UIGestureRecognizerRepresentable {
             context.coordinator.start = point
             began()
         case .changed:
-            changed(translation)
+            changed(translation, point)
         case .ended:
             ended(translation, point)
         case .cancelled, .failed:
@@ -272,42 +229,96 @@ private struct HoldRecognizer: UIGestureRecognizerRepresentable {
     }
 }
 
-// MARK: Write your own
+// MARK: The task sheet
 
-struct NewStackTask: View {
+/// Write your own task. The choices come up one at a time: name and pillar, then the pillar's
+/// areas, then length, then the button. Every task goes to the stack; a time comes later.
+struct TaskSheet: View {
     @Environment(\.dismiss) private var dismiss
     let log: NativeLog
+    /// Set to write tomorrow's soul quest instead: no pillar choice, and the task is handed back here.
+    var quest: ((_ name: String, _ trait: String, _ minutes: Int) -> Void)? = nil
     @State private var name = ""
-    @State private var pillar = "mind"
-    @State private var minutes = 30
-    @FocusState private var focused: Bool
+    @State private var pillar: String?
+    @State private var sub: String?
+    @State private var minutes: Int?
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var kind: String? { quest == nil ? pillar : "soul" }
+    /// What comes up once a pillar is picked. A to-do has none and goes straight to length.
+    private var subcategories: [String] {
+        switch kind {
+        case "mind": (HabitCatalog.current?.cats ?? []).flatMap { $0.areas.map(\.n) }
+        case "soul": NativeLog.soulTraits
+        case "body": TaskStack.bodyTypes
+        default: []
+        }
+    }
 
     var body: some View {
-        PSheet(kicker: "Task stack", title: "New task") {
-            TextField("What needs doing?", text: $name)
-                .font(.prometheusBody).padding(.horizontal, 14).frame(minHeight: 52)
-                .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
-                .focused($focused).submitLabel(.done).onSubmit(save)
-            HStack(spacing: 6) {
-                ForEach([("mind", "Mind"), ("body", "Body"), ("soul", "Soul"), ("todo", "To-do")], id: \.0) { value, title in
-                    PPill(title: title, on: pillar == value,
-                          color: value == "todo" ? Palette.muted : Palette.pillar(value),
-                          onInk: value == "soul" ? Palette.ink : .white) { pillar = value }
+        PSheetShell {
+            PHeadlineField(text: $name)
+        } content: {
+            if quest == nil { PPillarTiles(pillar: $pillar) }
+            if let kind, !subcategories.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    PSectionLabel(text: kind == "mind" ? "Area" : kind == "soul" ? "Trait" : "Type")
+                    PFlow(spacing: 6) {
+                        ForEach(subcategories, id: \.self) { item in chip(item, pillar: kind) }
+                    }
                 }
+                .transition(.opacity)
             }
-            PSectionLabel(text: "How long")
-            PTimeBoxes(length: $minutes, fill: pillar == "todo" ? Palette.ink : Palette.pillar(pillar),
-                       ink: pillar == "soul" ? Palette.ink : .white)
+            if kind == "todo" || sub != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    PSectionLabel(text: "Length")
+                    PTimeBoxes(length: $minutes)
+                }
+                .transition(.opacity)
+            }
         } footer: {
-            PPrimaryButton(title: "Add to stack", enabled: !trimmed.isEmpty, action: save)
+            if minutes != nil {
+                PPrimaryButton(title: quest == nil ? "Add to stack" : "Set quest", enabled: !trimmed.isEmpty, action: save)
+                    .transition(.opacity)
+            }
         }
-        .onAppear { focused = true }
+        .environment(\.colorScheme, .light)
+        .ignoresSafeArea(.keyboard)
+        .animation(.smooth(duration: 0.2), value: sub)
+        .animation(.smooth(duration: 0.2), value: minutes)
+        .onChange(of: pillar) { _, _ in
+            sub = nil; minutes = nil
+            hideKeyboard()
+        }
+        .onChange(of: sub) { _, now in if now != nil { hideKeyboard() } }
+        .sensoryFeedback(.selection, trigger: sub)
+    }
+
+    /// The next choices come up where the keyboard is.
+    private func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    private func chip(_ item: String, pillar: String) -> some View {
+        let on = sub == item
+        return Button { sub = item } label: {
+            Text(item).font(.paper13()).lineLimit(1)
+                .padding(.horizontal, 11).frame(minHeight: 34)
+                .foregroundStyle(on ? Palette.taskInk(pillar) : Palette.ink)
+                .background(on ? Palette.task(pillar) : .clear, in: Capsule())
+                .overlay { if !on { Capsule().strokeBorder(Palette.stone, lineWidth: 1.5) } }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func save() {
-        guard !trimmed.isEmpty else { return }
-        if log.addToStack(trimmed, pillar: pillar, source: .custom, minutes: minutes) { dismiss() }
+        guard !trimmed.isEmpty, let kind, let minutes else { return }
+        if let quest {
+            quest(trimmed, sub ?? "Courage", minutes)
+            dismiss()
+        } else if log.addToStack(trimmed, pillar: kind, source: .own(pillar: kind, sub: sub), minutes: minutes) {
+            dismiss()
+        }
     }
 }

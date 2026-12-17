@@ -130,7 +130,7 @@ final class TaskStackTests: XCTestCase {
         XCTAssertEqual(today.first { $0["id"] as? String == "cal" }?["start"] as? Int, 13 * 60 + 15)
         XCTAssertEqual(stack.compactMap(TaskStack.id), ["c"], "the placed task left the stack")
         XCTAssertEqual(TaskStack.freeSlot(in: today, length: 15, from: now), 14 * 60 + 30)
-        XCTAssertEqual(PlanMath.nextSlot(in: today, from: now), 14 * 60 + 45, "the next pill lands after it, on the half-hour grid from now")
+        XCTAssertEqual(PlanMath.nextSlot(in: today, from: now), 14 * 60 + 30, "the marker moves to the next free quarter hour")
     }
 
     func testSavingAPlanTakesPlacedTasksOffTheStack() {
@@ -141,5 +141,15 @@ final class TaskStackTests: XCTestCase {
         let plan = [block("x", 600, 30), TaskStack.block(from: stack[1], start: 660)]
         XCTAssertEqual(TaskStack.unplaced(stack, plan: plan).compactMap(TaskStack.id), ["1", "3"])
         XCTAssertEqual(TaskStack.unplaced(stack, plan: []).count, 3, "nothing placed, nothing leaves")
+    }
+
+    func testYourOwnTaskCountsTowardsItsSubcategory() {
+        var stack: [[String: Any]] = []
+        TaskStack.add(&stack, label: "Easy jog", pillar: "body", source: .own(pillar: "body", sub: "Cardio"), minutes: 30, id: "j")
+        TaskStack.add(&stack, label: "Call mum", pillar: "todo", source: .own(pillar: "todo", sub: nil), minutes: 15, id: "c")
+        XCTAssertEqual(TaskStack.block(from: stack[0], start: 600)["bodyType"] as? String, "Cardio")
+        XCTAssertEqual(TaskStack.Source(stack[1]["source"]), .custom)
+        XCTAssertEqual(TaskStack.Source.own(pillar: "mind", sub: "Narrative").tag, "area")
+        XCTAssertEqual(TaskStack.Source.own(pillar: "soul", sub: "Courage").tag, "trait")
     }
 }

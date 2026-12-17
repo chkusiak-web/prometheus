@@ -6,7 +6,7 @@ import Foundation
 /// Stored as a top-level `stack` array in the backup, so it travels with export and import:
 /// `{id, label, pillar, source: {kind, tag?, value?}, minutes, createdAt}`.
 /// `kind` is mind, soul, goal, workout or custom; `tag`/`value` are copied onto the block when
-/// it's placed (`area`, `trait` or `goalId`), so a placed task counts like any other.
+/// it's placed (`area`, `trait`, `bodyType` or `goalId`), so a placed task counts like any other.
 enum TaskStack {
     static let key = "stack"
 
@@ -16,6 +16,11 @@ enum TaskStack {
         var value: String? = nil
 
         static let custom = Source(kind: "custom")
+        /// A task you wrote yourself, tagged with its area, trait or body type so it counts like the rest.
+        static func own(pillar: String, sub: String?) -> Source {
+            let tag = ["mind": "area", "soul": "trait", "body": "bodyType"][pillar]
+            return sub == nil || tag == nil ? custom : Source(kind: "custom", tag: tag, value: sub)
+        }
         static func mind(area: String) -> Source { Source(kind: "mind", tag: "area", value: area) }
         static func soul(trait: String) -> Source { Source(kind: "soul", tag: "trait", value: trait) }
         static func goal(id: String) -> Source { Source(kind: "goal", tag: "goalId", value: id) }
@@ -41,6 +46,8 @@ enum TaskStack {
             value = raw["value"] as? String
         }
     }
+
+    static let bodyTypes = ["Strength", "Cardio", "Recovery"]
 
     enum AddResult: Equatable { case added(String), duplicate }
 

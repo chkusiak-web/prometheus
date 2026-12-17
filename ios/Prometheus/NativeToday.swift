@@ -55,6 +55,19 @@ enum TodayFormat {
         return (mm == 0 ? "\(h12)" : String(format: "%d:%02d", h12, mm)) + (h < 12 ? " AM" : " PM")
     }
 
+    /// "3:00 PM": always with minutes, for the wheel, the move picks and time ranges.
+    static func clock(_ minutes: Int) -> String {
+        let m = ((minutes % 1440) + 1440) % 1440
+        let h12 = (m / 60) % 12 == 0 ? 12 : (m / 60) % 12
+        return String(format: "%d:%02d", h12, m % 60) + (m < 720 ? " AM" : " PM")
+    }
+
+    /// "9:00–9:30 AM", "11:30 AM–12:15 PM"
+    static func range(_ start: Int, _ end: Int) -> String {
+        let a = clock(start), b = clock(end)
+        return (a.suffix(2) == b.suffix(2) ? String(a.dropLast(3)) : a) + "–" + b
+    }
+
     /// Hour rail labels: "10a", "12p"
     static func hour(_ hour: Int) -> String {
         let h = hour % 24
@@ -90,6 +103,7 @@ enum TodayPalette {
 }
 
 struct NativeTodayView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let log: NativeLog
     @State private var planningToday = false
     @State private var planningTomorrow = false
@@ -134,14 +148,20 @@ struct NativeTodayView: View {
         // Plan today: the Plan tomorrow screen for the rest of today, with the stack first in the tray.
         .fullScreenCover(isPresented: $planningToday) { PlanTomorrowView(log: log, forToday: true) }
         .fullScreenCover(isPresented: $planningTomorrow) { PlanTomorrowView(log: log) }
-        .popupSheet(item: $editing) { AgendaEdit(log: log, block: $0, source: today) }
+        .popupSheet(item: $editing) { block in
+            BlockEditSheet(block: block.raw, range: 5 * 60 ... PlanMath.lastMinute) { name, pillar, start, length in
+                log.updateBlocks(today) { BlockEditSheet.apply(&$0, id: block.id, name: name, pillar: pillar, start: start, length: length) }
+            } delete: {
+                log.updateBlocks(today) { $0.removeAll { PlanMath.id($0) == block.id } }
+            }
+        }
         .onChange(of: acting == nil) { _, closed in
             if closed, let next = pendingEdit { pendingEdit = nil; editing = next }
         }
         .popupSheet(isPresented: $review) { BodyToolView(log: log, tool: .review) }
         .fullScreenCover(isPresented: $closing) { CloseDayView(log: log) }
         .popupSheet(item: $acting) { block in
-            BlockActions(block: block, done: { toggle(block.id) }, edit: { pendingEdit = block },
+            BlockActions(log: log, block: block, done: { toggle(block.id) }, edit: { pendingEdit = block },
                          change: { change in log.updateBlocks(today) { change(&$0) } },
                          move: { day, minute in moveBlock(block.id, to: day, at: minute) })
         }
@@ -158,7 +178,7 @@ struct NativeTodayView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(TodayFormat.headDate(today))
-                    .font(.prometheusCondensed(28)).textCase(.uppercase)
+                    .font(.paper28).textCase(.uppercase)
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -178,7 +198,7 @@ struct NativeTodayView: View {
                         Text("Plan today").fixedSize()
                         Text("Plan").minimumScaleFactor(0.5)
                     }
-                    .font(.prometheusBodyBold).lineLimit(1)
+                    .font(.paper15()).lineLimit(1)
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(.white, in: Capsule()).foregroundStyle(Palette.ink)
                 }
@@ -256,8 +276,9 @@ struct NativeTodayView: View {
                     if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)) }
                 }.frame(width: 20, height: 20)
                 (Text("Hero").bold().foregroundColor(TodayPalette.green) + Text(" · " + name))
-                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(1).minimumScaleFactor(typeSize.isAccessibilitySize ? 0.4 : 1).frame(maxWidth: .infinity, alignment: .leading)
                 Text("\(doneDays.filter { $0 }.count) of 7").font(.prometheus(13)).foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1).minimumScaleFactor(typeSize.isAccessibilitySize ? 0.5 : 1)
             }
             .font(.prometheus(13, .semibold))
             .padding(.horizontal, 10).padding(.vertical, 8)
@@ -302,7 +323,7 @@ struct NativeTodayView: View {
             HStack(alignment: .bottom, spacing: 12) {
                 Button { acting = block } label: {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(upNextLabel(next)).font(.prometheusLabel).tracking(0.9).opacity(0.85)
+                        Text(upNextLabel(next)).font(.paperLabel).tracking(0.9).opacity(0.75)
                         FitTitle(text: next["name"] as? String ?? "Block", color: ink)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -320,15 +341,27 @@ struct NativeTodayView: View {
                 })
             .accessibilityHint("Swipe right to mark done")
         } else {
-            HStack {
-                Text(blocks.isEmpty ? "Nothing planned" : "All done").font(.prometheusHeadline)
-                Spacer()
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(blocks.isEmpty ? "Nothing planned" : "All done").font(.paper15())
+                    let waiting = log.stack.count
+                    if blocks.isEmpty && waiting > 0 {
+                        Text("\(waiting) \(waiting == 1 ? "task" : "tasks") waiting in your stack")
+                            .font(.paper13(500)).foregroundStyle(Palette.muted)
+                    }
+                }
+                Spacer(minLength: 0)
                 if blocks.isEmpty {
-                    Button("Plan today") { planningToday = true }.buttonStyle(PrometheusPill())
+                    Button { planningToday = true } label: {
+                        Text("Plan today").font(.paper15()).lineLimit(1).minimumScaleFactor(0.6)
+                            .foregroundStyle(.white).padding(.horizontal, 20).frame(minHeight: 46)
+                            .background(Palette.ink, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(.vertical, 14).padding(.horizontal, 16)
-            .background(Palette.stone, in: RoundedRectangle(cornerRadius: 20))
+            .padding(.vertical, 18).padding(.horizontal, 16)
+            .background(Palette.stone, in: RoundedRectangle(cornerRadius: 18))
         }
     }
 
@@ -393,7 +426,7 @@ struct NativeTodayView: View {
 
     // MARK: Agenda
 
-    private static let hourHeight: CGFloat = 96
+    private static let hourHeight: CGFloat = 88
 
     /// The timeline's first hour: 7 AM, an hour before now, or the earliest block, whichever is first.
     private static func firstHour(_ timed: [[String: Any]], mins: Int) -> Int {
@@ -406,10 +439,10 @@ struct NativeTodayView: View {
         let last = ([22 * 60, mins + 60] + ends).max() ?? 1320
         let h0 = Self.firstHour(timed, mins: mins), h1 = min(28, (last + 59) / 60)
         return VStack(alignment: .leading, spacing: 0) {
-            Text("TODAY").font(.prometheusHeading).foregroundStyle(.white)
+            Text("TODAY").font(.paper28).foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, Spacing.card).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Spacing.card)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .center)
                 .background(Palette.ink)
                 .padding(.horizontal, -12)
             ScrollViewReader { proxy in
@@ -422,9 +455,10 @@ struct NativeTodayView: View {
                         }
                         timeline(timed, mins: mins, h0: h0, h1: h1)
                     }
-                    .padding(.top, 10)
                     .padding(.bottom, 16)
                 }
+                // A margin, so scrolling to an hour leaves its label in view.
+                .contentMargins(.top, 12, for: .scrollContent)
                 .onAppear { proxy.scrollTo("h\(max(h0, (mins - 60) / 60))", anchor: .top) }
             }
             .padding(.horizontal, -12)
@@ -455,7 +489,7 @@ struct NativeTodayView: View {
                     ZStack(alignment: .topLeading) {
                         Rectangle().fill(TodayPalette.rule).frame(height: 1)
                         Text(TodayFormat.hour(hour))
-                            .font(.prometheus(12, .bold)).foregroundStyle(Palette.muted)
+                            .font(.paperLabel).foregroundStyle(Palette.muted)
                             .padding(.trailing, 4).background(Palette.paper)
                             .offset(y: -8)
                     }
@@ -533,10 +567,10 @@ struct NativeTodayView: View {
         let name = block["name"] as? String ?? "Block"
         let fill = done ? Color(hex: "#77716A") : pillar == "todo" ? Palette.muted : Palette.pillar(pillar)
         return HStack(alignment: tall || len < 30 ? .center : .top, spacing: 6) {
-            Text(name).font(tall ? .prometheusBodyBold : .prometheus(TypeScale.small, .bold))
+            Text(name).font(tall ? .paper15() : .paper13())
                 .strikethrough(done).lineLimit(1)
             Spacer(minLength: 0)
-            Text(TodayFormat.length(len)).font(tall ? .prometheusBody : .prometheusCaption).strikethrough(done).opacity(0.8).lineLimit(1)
+            Text(TodayFormat.length(len)).font(tall ? .paper15(500) : .paper13(500)).strikethrough(done).opacity(0.8).lineLimit(1)
         }
         .padding(.horizontal, tall ? 14 : 10).padding(.vertical, tall ? 0 : len < 30 ? 2 : 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: tall ? .leading : .topLeading)
@@ -684,7 +718,7 @@ struct NativeTodayView: View {
     }
 }
 
-/// Up next title: condensed caps at 46 pt with a 0.9 line height, shrinking (to 30 pt) until it fits
+/// Up next title: condensed caps at 44 pt with a 0.9 line height, shrinking (to 30 pt) until it fits
 /// on two lines, as in the prototype. A UILabel, because SwiftUI Text can't tighten line height.
 private struct FitTitle: UIViewRepresentable {
     let text: String
@@ -706,8 +740,8 @@ private struct FitTitle: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView label: UILabel, context: Context) -> CGSize? {
         let width = max(1, proposal.width ?? 300)
-        // Big (56) by default; shrinks like minimumScaleFactor until the title fits in two lines.
-        var size: CGFloat = TypeScale.big
+        // 44 by default; shrinks like minimumScaleFactor until the title fits in two lines.
+        var size: CGFloat = 44
         var string = attributed(size)
         while size > 20, height(string, width) > size * 0.9 * 2 + 4 {
             size -= 2
@@ -739,6 +773,7 @@ private struct FitTitle: UIViewRepresentable {
 /// Paper action sheet for a timeline block: Done, then Move, Extend, Edit, Delete.
 struct BlockActions: View {
     @Environment(\.dismiss) private var dismiss
+    let log: NativeLog
     let block: AgendaBlock
     let done: () -> Void
     let edit: () -> Void
@@ -748,54 +783,70 @@ struct BlockActions: View {
     @State private var confirmDelete = false
     @State private var moving = false
 
+    private var name: String { block.raw["name"] as? String ?? "Block" }
+    private var isDone: Bool { block.raw["done"] as? Bool == true }
+    private var kicker: String {
+        guard let start = PlanMath.start(block.raw) else { return "Not yet timed · " + TodayFormat.length(PlanMath.length(block.raw)) }
+        let end = start + PlanMath.length(block.raw)
+        return TodayFormat.range(start, end) + (isDone ? " · done" : end <= NativeLog.appMinutes ? " · missed" : "")
+    }
+
     var body: some View {
-        let isDone = block.raw["done"] as? Bool == true
-        let start = block.raw["start"] as? Int
-        let len = block.raw["len"] as? Int ?? 30
-        let pillar = block.raw["pillar"] as? String
-        let kicker = [start.map { TodayFormat.time($0) + "–" + TodayFormat.time($0 + len) } ?? "Not yet timed",
-                      TodayFormat.length(len), pillar == "todo" ? "To-do" : (pillar ?? "").capitalized].filter { !$0.isEmpty }.joined(separator: " · ")
-        PSheet(kicker: kicker, title: block.raw["name"] as? String ?? "Block") {
+        Group {
             if moving {
-                BlockMovePicker(start: start ?? NativeLog.appMinutes, length: len) { day, minute in
-                    move(day, minute); dismiss()
-                } cancel: { moving = false }
+                MoveSheet(log: log, block: block) { day, minute in move(day, minute); dismiss() }
             } else {
-                PPrimaryButton(title: isDone ? "Mark not done" : "Done",
-                               fill: isDone ? Palette.charcoal : pillar == "todo" ? Palette.muted : Palette.pillar(pillar),
-                               ink: pillar == "soul" && !isDone ? Palette.ink : .white) { done(); dismiss() }
-                VStack(spacing: 6) {
-                    if !PlanMath.isFixed(block.raw) {
-                        PRow(title: "Move") {
-                            PRoundAction(label: "Move", systemImage: "clock.arrow.circlepath") { moving = true }
+                PSheet(kicker: kicker, title: name) {
+                    VStack(spacing: 0) {
+                        Button { done(); dismiss() } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: isDone ? "arrow.uturn.backward" : "checkmark").font(.system(size: 12, weight: .bold))
+                                    .frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white, lineWidth: 2))
+                                Text(isDone ? "Not done" : "Done").font(.paper15()).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(.white).padding(.horizontal, 14).frame(minHeight: 50)
+                            .background(Palette.ink, in: RoundedRectangle(cornerRadius: 14))
+                            .contentShape(Rectangle())
                         }
-                        .rowTap { moving = true }
-                    }
-                    PRow(title: "Extend") {
-                        PRoundAction(label: "Extend 15 minutes", systemImage: "plus") {
-                            change { BlockActions.extend(block.id, by: 15, in: &$0) }; dismiss()
+                        .buttonStyle(.plain).padding(.bottom, 4)
+                        if !PlanMath.isFixed(block.raw) {
+                            row("arrow.right", "Move") { moving = true }
+                            row("plus", "Extend", value: "+15 min") {
+                                change { BlockActions.extend(block.id, by: 15, in: &$0) }; dismiss()
+                            }
                         }
-                    }
-                    .rowTap { change { BlockActions.extend(block.id, by: 15, in: &$0) }; dismiss() }
-                    PRow(title: "Edit") {
-                        PRoundAction(label: "Edit", systemImage: "pencil") { edit(); dismiss() }
-                    }
-                    .rowTap { edit(); dismiss() }
-                    PRow(title: confirmDelete ? "Tap again to delete" : "Delete",
-                         fill: Palette.ember.opacity(confirmDelete ? 0.22 : 0.10)) {
-                        PRoundAction(label: "Delete", systemImage: "trash", fill: Palette.ember) {
+                        row("pencil", "Edit") { edit(); dismiss() }
+                        row("xmark", confirmDelete ? "Tap again to delete" : "Delete", ember: true) {
                             if confirmDelete {
                                 change { $0.removeAll { $0["id"] as? String == block.id } }
                                 dismiss()
                             } else { confirmDelete = true }
                         }
                     }
-                    .foregroundStyle(Palette.ember)
                 }
             }
         }
-        .animation(.smooth(duration: 0.2), value: moving)
         .sensoryFeedback(.warning, trigger: confirmDelete)
+    }
+
+    private func row(_ image: String, _ title: String, value: String? = nil, ember: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: image).font(.system(size: 14, weight: .bold))
+                    .frame(width: 34, height: 34)
+                    .background(ember ? Palette.ember.opacity(0.1) : Palette.bone, in: Circle())
+                Text(title).font(.paper15()).lineLimit(1).minimumScaleFactor(0.6)
+                Spacer(minLength: 0)
+                if let value { Text(value).font(.paper13(500)).foregroundStyle(Palette.muted).lineLimit(1) }
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(hex: "#B3ADA4"))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(ember ? Palette.ember : Palette.ink)
+            .frame(minHeight: 54).contentShape(Rectangle())
+            .overlay(alignment: .bottom) { Rectangle().fill(Palette.stone).frame(height: 1) }
+        }
+        .buttonStyle(.plain)
     }
 
     /// Extend, then push later blocks it now overlaps, in a cascade (as on the web).
@@ -820,60 +871,69 @@ struct BlockActions: View {
 }
 
 
-/// Move a block: pick the day (today, tomorrow or a date) and a start time in 15-minute steps.
-struct BlockMovePicker: View {
-    let length: Int
+/// Move a block: pick the day, then a time on the wheel or one of the quick picks under it.
+struct MoveSheet: View {
+    let log: NativeLog
+    let block: AgendaBlock
     let apply: (String, Int) -> Void
-    let cancel: () -> Void
-    @State private var day = 0
-    @State private var date = Date()
-    @State private var minute: Int
+    @State private var choice = 0
+    @State private var date = BodyDate.date(BodyDate.add(BodyDate.today, days: 2)) ?? Date()
+    @State private var minute: Int?
 
-    init(start: Int, length: Int, apply: @escaping (String, Int) -> Void, cancel: @escaping () -> Void) {
-        self.length = length
-        self.apply = apply
-        self.cancel = cancel
-        _minute = State(initialValue: min(PlanMath.lastMinute - length, max(5 * 60, PlanMath.snap(start))))
-    }
-
-    private var target: String {
-        let today = BodyDate.today
-        switch day {
-        case 0: return today
-        case 1: return BodyDate.add(today, days: 1)
-        default: return BodyDate.key(date)
+    private var length: Int { PlanMath.length(block.raw) }
+    private var day: String {
+        switch choice {
+        case 0: BodyDate.today
+        case 1: BodyDate.add(BodyDate.today, days: 1)
+        default: BodyDate.key(date)
         }
+    }
+    private var isToday: Bool { day == BodyDate.today }
+    /// The first time offered: now (the next quarter hour) today, 5 AM on other days.
+    private var first: Int { isToday ? min(PlanMath.planStart(now: NativeLog.appMinutes), PlanMath.lastMinute - length) : 5 * 60 }
+    private var others: [[String: Any]] { log.blocks(day).filter { PlanMath.id($0) != block.id } }
+    private var picks: [PlanMath.Pick] {
+        PlanMath.picks(in: others, length: length, today: isToday, from: isToday ? first : 7 * 60, same: PlanMath.start(block.raw))
+    }
+    /// Where the block would really start: after whatever is already at the chosen time.
+    private var landing: Int {
+        var blocks = others + [block.raw]
+        PlanMath.move(&blocks, id: block.id, to: minute ?? first)
+        return blocks.first { PlanMath.id($0) == block.id }.flatMap(PlanMath.start) ?? minute ?? first
     }
 
     var body: some View {
-        VStack(spacing: Spacing.block) {
-            Picker("Day", selection: $day) {
-                Text("Today").tag(0)
-                Text("Tomorrow").tag(1)
-                Text("Date").tag(2)
-            }
-            .pickerStyle(.segmented)
-            if day == 2 {
+        let picks = picks, landing = landing
+        PSheet(kicker: (block.raw["name"] as? String ?? "Block") + " · " + TodayFormat.length(length), title: "Move") {
+            PSegment(options: ["Today", "Tomorrow", "Pick a date"], selected: $choice)
+            if choice == 2 {
                 DatePicker("Date", selection: $date, in: Date()..., displayedComponents: .date)
-                    .font(.prometheusBodyBold)
+                    .font(.paper15()).environment(\.colorScheme, .light)
             }
-            Picker("Start", selection: $minute) {
-                ForEach(Array(stride(from: 5 * 60, through: PlanMath.lastMinute - length, by: PlanMath.step)), id: \.self) { m in
-                    Text(TodayFormat.time(m)).tag(m)
+            PTimeWheel(start: $minute, range: first ... max(first, PlanMath.lastMinute - length))
+                .id(day)
+            VStack(spacing: 6) {
+                ForEach(picks, id: \.name) { pick in
+                    let on = minute == pick.start
+                    Button { minute = pick.start } label: {
+                        HStack {
+                            Text(pick.name).font(.paper15())
+                            Spacer(minLength: 8)
+                            Text(TodayFormat.clock(pick.start)).font(.paper15(500))
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                        .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(on ? .white : Palette.ink)
+                        .background(on ? Palette.ink : Palette.bone, in: RoundedRectangle(cornerRadius: 12))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
-            .pickerStyle(.wheel)
-            .frame(height: day == 2 ? 120 : 150)
-            .clipped()
-            HStack(spacing: 8) {
-                Button("Cancel", action: cancel)
-                    .font(.prometheusBodyBold).foregroundStyle(Palette.ink)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(Palette.bone, in: Capsule())
-                    .buttonStyle(.plain)
-                PPrimaryButton(title: "Move") { apply(target, minute) }
-            }
+        } footer: {
+            PPrimaryButton(title: "Move to " + TodayFormat.clock(landing)) { apply(day, landing) }
         }
-        .sensoryFeedback(.selection, trigger: minute)
+        .onAppear { if minute == nil { minute = picks.first?.start ?? first } }
+        .onChange(of: day) { _, _ in minute = self.picks.first?.start ?? first }
     }
 }
