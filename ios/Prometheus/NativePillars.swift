@@ -1,78 +1,39 @@
 import SwiftUI
 
+/// A Mind area's or Soul trait's tasks, names only. "+" sends one to the stack.
 private struct ActivitySheet: View {
-    @Environment(\.dismiss) private var dismiss
     let log: NativeLog
     let name: String
     let pillar: String
     let templates: [(String, Int)]
-    @State private var custom = ""
+    @State private var listHeight: CGFloat = 0
 
-    private var key: String { pillar == "mind" ? "myTasks" : "myQuests" }
-    private var tag: String { pillar == "mind" ? "area" : "trait" }
+    /// The area's own tasks, then any you saved to it before.
     private var items: [(String, Int)] {
-        templates + ((log.root[key] as? [String: [String]])?[name] ?? []).map { ($0, 15) }
+        let key = pillar == "mind" ? "myTasks" : "myQuests"
+        var seen = Set<String>()
+        return (templates + ((log.root[key] as? [String: [String]])?[name] ?? []).map { ($0, 15) })
+            .filter { seen.insert($0.0).inserted }
     }
 
     var body: some View {
         let category = HabitCatalog.current?.cats.first { $0.areas.contains { $0.n == name } }
-        return PSheet(kicker: category?.n ?? "Soul quest", title: name, detents: [.fraction(0.7), .large]) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    PRow(title: item.0, meta: TodayFormat.length(item.1), divided: true) {
-                        if pillar != "mind" {
-                            PRoundAction(label: "Complete \(item.0)", systemImage: "checkmark",
-                                         fill: Palette.stone, ink: Palette.ink) { complete(item) }
-                        }
-                        StackAddButton(label: item.0) { addToStack(item.0, minutes: item.1) }
+        let source: TaskStack.Source = pillar == "mind" ? .mind(area: name) : .soul(trait: name)
+        PSheet(kicker: pillar == "mind" ? "Mind" + (category.map { " · " + $0.n } ?? "") : "Soul quest", title: name) {
+            VStack(spacing: 0) {
+                ForEach(items, id: \.0) { item in
+                    // Eight rows fill the sheet; a longer list scrolls.
+                    StackListRow(title: item.0, height: max(52, listHeight / 8), added: log.isStacked(item.0, source: source)) {
+                        log.addToStack(item.0, pillar: pillar, source: source, minutes: item.1)
                     }
                 }
-                HStack {
-                    TextField("Add your own", text: $custom)
-                        .onSubmit(saveCustom)
-                    PRoundAction(label: "Add", systemImage: "plus", fill: .clear, ink: Palette.ink, action: saveCustom)
-                        .overlay(Circle().strokeBorder(Palette.ink, style: StrokeStyle(lineWidth: 1, dash: [3, 3])).frame(width: 32, height: 32))
-                        .disabled(custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .font(.prometheusSmall).frame(minHeight: 64)
-                .overlay(alignment: .top) { Rectangle().fill(Palette.stone).frame(height: 1) }
-                .overlay(alignment: .bottom) { Rectangle().fill(Palette.stone).frame(height: 1) }
-                .padding(.bottom, 24)
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            // What's left under the heading, once.
+            if listHeight == 0 { listHeight = max(0, height - 120) }
         }
         .stackToast()
-    }
-
-    private func addToStack(_ task: String, minutes: Int) {
-        log.addToStack(task, pillar: pillar,
-                       source: pillar == "mind" ? .mind(area: name) : .soul(trait: name), minutes: minutes)
-    }
-
-    private func saveCustom() {
-        let nameText = custom.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !nameText.isEmpty else { return }
-        if log.update({ root in
-            var values = root[key] as? [String: [String]] ?? [:]
-            if !(values[name] ?? []).contains(nameText) { values[name, default: []].append(nameText) }
-            root[key] = values
-        }) {
-            custom = ""
-            addToStack(nameText, minutes: 15)
-        }
-    }
-
-    private func complete(_ item: (String, Int)) {
-        let today = BodyDate.today
-        if let index = log.blocks(today).firstIndex(where: {
-            $0["name"] as? String == item.0 && $0[tag] as? String == name
-        }) {
-            log.updateBlocks(today) { blocks in
-                blocks[index]["done"] = true
-                blocks[index]["doneAt"] = NativeTraining.now
-            }
-        } else {
-            log.addHabit(name: item.0, pillar: pillar, minutes: item.1, tag: tag, value: name, done: true)
-        }
     }
 }
 
@@ -120,8 +81,8 @@ struct NativeMindView: View {
                 MindJournalButton { journaling = true }
             }
         }
-        .sheet(isPresented: $journaling) { JournalSheet(log: log, day: today) }
-        .sheet(isPresented: Binding(get: { area != nil }, set: { if !$0 { area = nil } })) {
+        .popupSheet(isPresented: $journaling) { JournalSheet(log: log, day: today) }
+        .popupSheet(isPresented: Binding(get: { area != nil }, set: { if !$0 { area = nil } })) {
             if let area {
                 let templates = (HabitCatalog.current?.tasks[area] ?? []).map { ($0.name, $0.minutes) }
                 ActivitySheet(log: log, name: area, pillar: "mind", templates: templates)
@@ -418,7 +379,7 @@ struct NativeSoulView: View {
                 questCard(title: "Today’s quest · " + name, name: suggestion.text, done: {
                     log.addHabit(name: suggestion.text, pillar: "soul", minutes: minutes,
                                  tag: "trait", value: name, done: true)
-                }, skip: { skippedQuests.insert(name) }, stack: {
+                }, skip: { skippedQuests.insert(name) }, stacked: log.isStacked(suggestion.text, source: .soul(trait: name)), stack: {
                     log.addToStack(suggestion.text, pillar: "soul", source: .soul(trait: name), minutes: minutes)
                 })
             } else {
@@ -451,23 +412,23 @@ struct NativeSoulView: View {
             }
             .bleedCard()
         }
-        .sheet(isPresented: Binding(get: { trait != nil }, set: { if !$0 { trait = nil } })) {
+        .popupSheet(isPresented: Binding(get: { trait != nil }, set: { if !$0 { trait = nil } })) {
             if let trait {
                 let quests = log.questRotation(trait).map { ($0.text, ["S": 15, "M": 30, "L": 60][$0.size] ?? 30) }
                 ActivitySheet(log: log, name: trait, pillar: "soul", templates: quests)
             }
         }
-        .sheet(isPresented: $triangle) { CloseDayView(log: log, triangleOnly: true) }
+        .popupSheet(isPresented: $triangle) { CloseDayView(log: log, triangleOnly: true) }
     }
     private func questCard(title: String, name: String, done: @escaping () -> Void, skip: @escaping () -> Void,
-                           stack: (() -> Void)? = nil) -> some View {
+                           stacked: Bool = false, stack: (() -> Void)? = nil) -> some View {
         VStack(alignment: .leading, spacing: Spacing.text) {
             Text(title.uppercased()).font(.prometheusLabel)
             HStack(spacing: Spacing.text) {
                 Text(name).font(.prometheusHeading)
                     .lineLimit(3).minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if let stack { StackAddButton(label: name, action: stack) }
+                if let stack { StackAddButton(label: name, added: stacked, action: stack) }
                 PRoundAction(label: "Done", systemImage: PRoundAction.done, action: done)
                 PRoundAction(label: "Skip", systemImage: PRoundAction.skip, action: skip)
             }

@@ -6,7 +6,7 @@ import Foundation
 /// Stored as a top-level `stack` array in the backup, so it travels with export and import:
 /// `{id, label, pillar, source: {kind, tag?, value?}, minutes, createdAt}`.
 /// `kind` is mind, soul, goal, workout or custom; `tag`/`value` are copied onto the block when
-/// it's placed (`area`, `trait` or `goalId`), so a placed task counts like any other.
+/// it's placed (`area`, `trait`, `bodyType` or `goalId`), so a placed task counts like any other.
 enum TaskStack {
     static let key = "stack"
 
@@ -16,6 +16,11 @@ enum TaskStack {
         var value: String? = nil
 
         static let custom = Source(kind: "custom")
+        /// A task you wrote yourself, tagged with its area, trait or body type so it counts like the rest.
+        static func own(pillar: String, sub: String?) -> Source {
+            let tag = ["mind": "area", "soul": "trait", "body": "bodyType"][pillar]
+            return sub == nil || tag == nil ? custom : Source(kind: "custom", tag: tag, value: sub)
+        }
         static func mind(area: String) -> Source { Source(kind: "mind", tag: "area", value: area) }
         static func soul(trait: String) -> Source { Source(kind: "soul", tag: "trait", value: trait) }
         static func goal(id: String) -> Source { Source(kind: "goal", tag: "goalId", value: id) }
@@ -42,6 +47,8 @@ enum TaskStack {
         }
     }
 
+    static let bodyTypes = ["Strength", "Cardio", "Recovery"]
+
     enum AddResult: Equatable { case added(String), duplicate }
 
     static func items(_ root: [String: Any]) -> [[String: Any]] { root[key] as? [[String: Any]] ?? [] }
@@ -64,6 +71,12 @@ enum TaskStack {
         stack.append(["id": id, "label": label, "pillar": pillar, "source": source.dictionary,
                       "minutes": minutes ?? 30, "createdAt": ISO8601DateFormatter().string(from: now)])
         return .added(id)
+    }
+
+    /// The stack once a plan is saved: every task that became one of the plan's blocks has left it.
+    static func unplaced(_ stack: [[String: Any]], plan: [[String: Any]]) -> [[String: Any]] {
+        let placed = Set(plan.compactMap(PlanMath.id))
+        return stack.filter { !placed.contains(id($0) ?? "") }
     }
 
     static func remove(_ stack: inout [[String: Any]], id: String) {

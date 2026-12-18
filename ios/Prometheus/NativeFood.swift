@@ -164,22 +164,22 @@ struct NativeFoodView: View {
         // Opens the on-device store (first time: staples, then the old log moves in) and keeps custom foods in step.
         .task(id: customSignature) { await FoodLibrary.prepare(log) }
         .task(id: query) { await search() }
-        .sheet(item: $selection, onDismiss: { opening = nil }) { item in
+        .popupSheet(item: $selection, onDismiss: { opening = nil }) { item in
             FoodPortion(food: item, meal: meal, log: log, onAdded: added).onAppear { opening = nil }
         }
-        .sheet(item: $editing) { item in
+        .popupSheet(item: $editing) { item in
             LoggedFoodEditor(entry: item.entry, meals: meals, log: log) { removed in
                 if let id = removed { remove(id) }
-            }.presentationDetents([.medium, .large])
+            }
         }
-        .sheet(item: $creating) { draft in
+        .popupSheet(item: $creating) { draft in
             CreateFoodView(log: log, draft: draft, onSaved: { item in
                 // A new food goes straight to its portion screen, once the form has gone.
                 if draft.editing == nil { Task { try? await Task.sleep(for: .milliseconds(600)); selection = item } }
             }, onDelete: deleteCustom)
         }
-        .sheet(isPresented: $quickAdd) { QuickFood(query: query, meal: meal, log: log, onAdded: added) }
-        .sheet(isPresented: $scanning, onDismiss: {
+        .popupSheet(isPresented: $quickAdd) { QuickFood(query: query, meal: meal, log: log, onAdded: added) }
+        .popupSheet(isPresented: $scanning, onDismiss: {
             guard let code = scannedCode else { return }
             scannedCode = nil
             if query == code { selection = products.first }

@@ -66,7 +66,7 @@ struct BackupView: View {
             case .failure(let error): message = "Export failed: \(error.localizedDescription)"
             }
         }
-        .sheet(isPresented: Binding(get: { candidate != nil }, set: { if !$0 { candidate = nil } })) {
+        .popupSheet(isPresented: Binding(get: { candidate != nil }, set: { if !$0 { candidate = nil } })) {
             if let candidate {
                 NavigationStack {
                     ScrollView {

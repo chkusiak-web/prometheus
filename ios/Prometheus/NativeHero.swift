@@ -56,7 +56,7 @@ struct NativeHeroView: View {
             }
             dashboard
         }
-        .sheet(item: $panel) { selected in
+        .popupSheet(item: $panel) { selected in
             Group {
                 switch selected {
                 case .quest: questEditor
@@ -72,7 +72,7 @@ struct NativeHeroView: View {
                 case .mind, .body, .soul: detail(selected)
                 }
             }
-            .sheet(item: $goalTarget) { target in
+            .popupSheet(item: $goalTarget) { target in
                 GoalEditor(log: log, goal: target.index) { goalTarget = nil }
             }
         }
@@ -139,33 +139,29 @@ struct NativeHeroView: View {
     }
 
     private var goalsPanel: some View {
-        PSheet(kicker: "Long-term", title: "Goals") {
-            Text("Offered first in any free slot they fit.").font(.prometheusSmall).foregroundStyle(Palette.muted)
-            ForEach(Array(goals.enumerated()), id: \.offset) { _, item in
-                let minutes = item["len"] as? Int ?? 30
-                let frequency = item["freq"] as? Int ?? 1
-                Button { edit(item) } label: {
-                    PRow(title: item["name"] as? String ?? "Goal",
-                         meta: TodayFormat.length(minutes) + " · " + (frequency >= 7 ? "Daily" : "\(frequency)×/wk")) {
-                        StackAddButton(label: item["name"] as? String ?? "goal") { stackGoal(item) }
+        PSheet(kicker: "Hero", title: "Goals") {
+            VStack(spacing: 0) {
+                ForEach(Array(goals.enumerated()), id: \.offset) { _, item in
+                    let name = item["name"] as? String ?? "Goal"
+                    let frequency = item["freq"] as? Int ?? 1
+                    StackListRow(title: name,
+                                 meta: TodayFormat.length(item["len"] as? Int ?? 30) + " · "
+                                     + (frequency >= 7 ? "Daily" : frequency == 1 ? "Weekly" : "\(frequency)× a week"),
+                                 dot: Palette.task(item["pillar"] as? String ?? "body"), height: 60,
+                                 added: log.isStacked(name, source: .goal(id: item["id"] as? String ?? "")),
+                                 tap: { edit(item) }) { stackGoal(item) }
+                        .accessibilityHint("Opens the goal")
+                }
+                Button { edit(nil) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus").font(.system(size: 15, weight: .bold)).frame(width: 40, height: 40)
+                            .overlay(Circle().strokeBorder(Color(hex: "#B3ADA4"), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+                        Text("New goal").font(.paper15())
+                        Spacer(minLength: 0)
                     }
+                    .foregroundStyle(Palette.muted).frame(minHeight: 60).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
-            Button { edit(nil) } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("New goal").font(.prometheusSmallBold)
-                        Text("Name, length, how often").font(.prometheusCaption).foregroundStyle(Palette.muted)
-                    }
-                    Spacer()
-                    Image(systemName: "plus").frame(width: 32, height: 32)
-                        .overlay(Circle().strokeBorder(Palette.ink, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                        .frame(width: 44, height: 44)
-                }
-                .padding(.leading, 14).padding(.trailing, 6).frame(minHeight: 56)
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.stone, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain)
         }
         .stackToast()
     }
@@ -269,7 +265,7 @@ struct NativeHeroView: View {
         let value = selected == .mind ? current.mind : selected == .body ? current.body : current.soul
         let before = selected == .mind ? prior.mind : selected == .body ? prior.body : prior.soul
         let delta = Int(((value - before) * 100).rounded())
-        return PSheet(kicker: "This week", title: selected.rawValue, detents: [.medium, .large]) {
+        return PSheet(kicker: "This week", title: selected.rawValue) {
             PStat(value: value.formatted(.percent.precision(.fractionLength(0))), label: selected.rawValue + " score",
                   delta: "\(delta >= 0 ? "↑" : "↓")\(abs(delta))% vs last week",
                   deltaColor: delta >= 0 ? Color(hex: "#13A06F") : Palette.ember, size: 56)

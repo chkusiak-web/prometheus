@@ -143,11 +143,78 @@ enum PlanMath {
         blocks.filter { !isPinned($0) && (end($0) ?? 0) > windDown }.compactMap(id)
     }
 
-    /// Next free 30-minute slot from 7 AM, skipping `skipped` starts; where a tapped pill lands.
-    static func nextSlot(in blocks: [[String: Any]], from first: Int = 7 * 60, skipped: Set<Int> = []) -> Int? {
-        let busy = blocks.compactMap { b in start(b).map { $0 ..< $0 + length(b) } }
-        return stride(from: first, through: windDown - 30, by: 30).first { s in
-            !skipped.contains(s) && !busy.contains { $0.overlaps(s ..< s + 30) }
+    // MARK: Carrying unfinished tasks to tomorrow
+
+    /// Today's blocks that "Carry unfinished" moves: not done, not calendar events, and either untimed
+    /// or already over by `now` (app minutes). Something still to come later today stays on today.
+    static func carryable(_ blocks: [[String: Any]], now: Int) -> [[String: Any]] {
+        blocks.filter { block in
+            guard block["done"] as? Bool != true, !isFixed(block) else { return false }
+            return end(block).map { $0 <= now } ?? true
         }
+    }
+
+    /// The block an unfinished task becomes on tomorrow's plan: same id, tagged so the plan can say
+    /// where it came from, not done.
+    static func carried(_ block: [String: Any], start: Int) -> [String: Any] {
+        var copy = block
+        copy["done"] = false
+        copy.removeValue(forKey: "doneAt")
+        copy["carried"] = true
+        copy["start"] = start
+        return copy
+    }
+
+    /// Whether `length` minutes from `start` overlap no timed block.
+    static func fits(_ start: Int, _ length: Int, in blocks: [[String: Any]]) -> Bool {
+        !blocks.contains { other in self.start(other).map { ($0 ..< $0 + self.length(other)).overlaps(start ..< start + length) } ?? false }
+    }
+
+    /// First quarter hour at or after `from` where `length` minutes fit before wind-down. Nil when full.
+    static func freeTime(in blocks: [[String: Any]], length: Int, from: Int) -> Int? {
+        let first = (max(0, from) + step - 1) / step * step
+        guard first + length <= windDown else { return nil }
+        return stride(from: first, through: windDown - length, by: step).first { fits($0, length, in: blocks) }
+    }
+
+    /// Today's blocks once the plan is locked in: the ones carried into it are gone.
+    static func leavingCarried(_ today: [[String: Any]], plan: [[String: Any]]) -> [[String: Any]] {
+        let planned = Set(plan.compactMap(id))
+        return today.filter { block in
+            guard let blockID = id(block), planned.contains(blockID) else { return true }
+            return block["done"] as? Bool == true
+        }
+    }
+
+    // MARK: Moving a block
+
+    struct Pick: Equatable { let name: String; let start: Int }
+
+    /// The quick picks on the Move sheet, each a free time that fits the whole task. `same` is the
+    /// block's own time, offered on another day. Picks whose part of the day is over, or that repeat
+    /// an earlier one, are left out.
+    static func picks(in blocks: [[String: Any]], length: Int, today: Bool, from: Int, same: Int?) -> [Pick] {
+        func free(_ at: Int) -> Int? { at < from ? nil : freeTime(in: blocks, length: length, from: at) }
+        var out: [Pick] = []
+        func add(_ name: String, _ start: Int?) {
+            if let start, !out.contains(where: { $0.start == start }) { out.append(Pick(name: name, start: start)) }
+        }
+        add(today ? "Next free" : "First free", free(from))
+        if today { add("After lunch", free(13 * 60)) }
+        else { add("Same time", same.flatMap { fits($0, length, in: blocks) ? $0 : nil }) }
+        add("Evening", free(18 * 60))
+        return out
+    }
+
+    /// Where planning the rest of today starts: now, rounded up to the next quarter hour.
+    /// `now` is app minutes (past 1440 after midnight).
+    static func planStart(now: Int) -> Int {
+        (max(0, now) + step - 1) / step * step
+    }
+
+    /// Next free quarter hour from 7 AM, skipping `skipped` ones: where the dashed marker sits.
+    static func nextSlot(in blocks: [[String: Any]], from first: Int = 7 * 60, skipped: Set<Int> = []) -> Int? {
+        guard first <= windDown - step else { return nil }
+        return stride(from: first, through: windDown - step, by: step).first { !skipped.contains($0) && fits($0, step, in: blocks) }
     }
 }

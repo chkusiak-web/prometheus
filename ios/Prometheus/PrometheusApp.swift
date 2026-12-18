@@ -106,7 +106,7 @@ private struct PrometheusRootView: View {
             // Simulator checks: launch with -openFood to land on the food screen.
             .task { if CommandLine.arguments.contains("-openFood") { selection = .body; eating = true } }
             #endif
-            .sheet(item: $bodyTool) { BodyToolView(log: log, tool: $0) }
+            .popupSheet(item: $bodyTool) { BodyToolView(log: log, tool: $0) }
             .alert("Could not save or load data", isPresented: Binding(get: { log.error != nil }, set: { if !$0 { log.error = nil } })) {
                 Button("OK") { log.error = nil }
             } message: { Text(log.error ?? "") }
@@ -167,7 +167,7 @@ private struct PrometheusRootView: View {
                 }
             PPrimaryButton(title: "+ Log") { logging = true }
         }
-        .sheet(isPresented: $logging, onDismiss: runPendingLog) { logSheet }
+        .popupSheet(isPresented: $logging, onDismiss: runPendingLog) { logSheet }
         .navigationDestination(isPresented: $workingOut) { NativeWorkoutView(log: log) }
         .navigationDestination(isPresented: $eating) { NativeFoodView(log: log) }
     }
@@ -230,7 +230,7 @@ private struct PrometheusRootView: View {
         let subtitle = lifted ? "\(session?.name ?? "Today’s lift") done · pick a routine"
             : (session?.name ?? "Pick a routine") + " · up next"
         let steps = (log.root["steps"] as? [String: Double])?[today]
-        return PSheet(kicker: "", title: "Log", detents: [.fraction(0.64), .large]) {
+        return PSheet(kicker: "", title: "Log") {
             Button { closeLog { workingOut = true } } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("START WORKOUT").font(.prometheusTitle).lineLimit(1).minimumScaleFactor(0.6)

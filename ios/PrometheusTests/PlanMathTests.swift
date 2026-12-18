@@ -92,9 +92,63 @@ final class PlanMathTests: XCTestCase {
         XCTAssertEqual(PlanMath.overflow(plan), ["b"], "calendar events past 10 PM aren't yours to move")
     }
 
-    func testNextSlotSkipsBusyAndLeftOpenTimes() {
-        let plan = [block("a", 420, 60), block("b", 510, 30)]
+    func testNextSlotIsTheNextFreeQuarterHour() {
+        let plan = [block("a", 420, 60), block("b", 495, 30)]
         XCTAssertEqual(PlanMath.nextSlot(in: plan), 480)
-        XCTAssertEqual(PlanMath.nextSlot(in: plan, skipped: [480]), 540)
+        XCTAssertEqual(PlanMath.nextSlot(in: plan, skipped: [480]), 525, "left open: on to the next gap")
+        XCTAssertNil(PlanMath.nextSlot(in: [], from: PlanMath.windDown), "nothing after wind-down")
+    }
+
+    // MARK: Carry unfinished
+
+    func testCarryTakesOnlyWhatIsAlreadyOverOrUntimed() {
+        let today = [block("read", 600, 30), block("walk", 780, 30), block("call", 1200, 30),
+                     block("done", 480, 30, done: true), block("cal", 540, 60, fixed: true), block("untimed", nil, 15)]
+        // Planning tomorrow at noon: the 10 AM read is over; the 1 PM walk and 8 PM call are still to come.
+        XCTAssertEqual(Set(PlanMath.carryable(today, now: 720).compactMap(PlanMath.id)), ["read", "untimed"])
+        // Closing the day at 9 PM: the call is over too.
+        XCTAssertEqual(Set(PlanMath.carryable(today, now: 1260).compactMap(PlanMath.id)), ["read", "walk", "call", "untimed"])
+    }
+
+    func testACarriedTaskKeepsItsIdAndIsTagged() {
+        var old = block("read", 600, 30)
+        old["area"] = "Reading"
+        let carried = PlanMath.carried(old, start: 540)
+        XCTAssertEqual(PlanMath.id(carried), "read")
+        XCTAssertEqual(PlanMath.start(carried), 540)
+        XCTAssertEqual(carried["carried"] as? Bool, true)
+        XCTAssertEqual(carried["area"] as? String, "Reading")
+    }
+
+    func testCarriedTasksTapInWithoutOverlaps() {
+        var plan = [block("work", 420, 180), block("run", 630, 45)]
+        for task in [block("read", 600, 30), block("gym", 1080, 60), block("untimed", nil, 15)] {
+            let at = TaskStack.freeSlot(in: plan, length: PlanMath.length(task), from: 420)!
+            plan.append(PlanMath.carried(task, start: at))
+        }
+        XCTAssertEqual(starts(plan), ["work": 420, "run": 630, "read": 600, "gym": 675, "untimed": 735])
+        let timed = plan.compactMap { b in PlanMath.start(b).map { ($0, $0 + PlanMath.length(b)) } }.sorted { $0.0 < $1.0 }
+        for (a, b) in zip(timed, timed.dropFirst()) { XCTAssertLessThanOrEqual(a.1, b.0, "no overlaps") }
+    }
+
+    func testLockingInMovesCarriedTasksOffToday() {
+        let today = [block("read", 600, 30), block("gym", 1080, 60), block("done", 480, 30, done: true)]
+        let left = PlanMath.leavingCarried(today, plan: [PlanMath.carried(today[0], start: 420)])
+        XCTAssertEqual(left.compactMap(PlanMath.id), ["gym", "done"], "only what landed on tomorrow leaves today")
+    }
+
+    // MARK: Move
+
+    func testMovePicksAreFreeTimesThatFit() {
+        let day = [block("a", 780, 60), block("b", 1080, 30)]
+        XCTAssertEqual(PlanMath.picks(in: day, length: 30, today: true, from: 705, same: 540),
+                       [.init(name: "Next free", start: 705), .init(name: "After lunch", start: 840), .init(name: "Evening", start: 1110)])
+        XCTAssertEqual(PlanMath.picks(in: day, length: 30, today: false, from: 420, same: 540),
+                       [.init(name: "First free", start: 420), .init(name: "Same time", start: 540), .init(name: "Evening", start: 1110)])
+        XCTAssertEqual(PlanMath.picks(in: day, length: 30, today: true, from: 900, same: 540).map(\.name), ["Next free", "Evening"],
+                       "after lunch is over")
+        XCTAssertEqual(PlanMath.picks(in: day, length: 30, today: false, from: 420, same: 795).map(\.name), ["First free", "Evening"],
+                       "its own time is taken")
+        XCTAssertEqual(PlanMath.picks(in: [], length: 30, today: true, from: 1320, same: nil), [], "past wind-down")
     }
 }

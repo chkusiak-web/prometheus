@@ -96,14 +96,14 @@ struct NativeWorkoutView: View {
         .background((run == nil && summary == nil ? Palette.paper : Palette.ink).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .preferredColorScheme(run == nil && summary == nil ? .light : .dark)
-        .sheet(isPresented: $showingSchedule) { TrainingSchedule(log: log, today: today) }
+        .popupSheet(isPresented: $showingSchedule) { TrainingSchedule(log: log, today: today) }
         .onAppear { run = log.decode(log.root["run"], as: NativeRun.self) }
         .confirmationDialog("Discard this workout?", isPresented: $discard) {
             Button("Discard workout", role: .destructive) {
                 if log.update({ $0["run"] = NSNull() }) { run = nil }
             }
         }
-        .sheet(isPresented: Binding(get: { swapIndex != nil || adding }, set: { if !$0 { swapIndex = nil; adding = false } })) {
+        .popupSheet(isPresented: Binding(get: { swapIndex != nil || adding }, set: { if !$0 { swapIndex = nil; adding = false } })) {
             NavigationStack {
                 List(NativeTraining.library.keys.sorted().filter { swapSearch.isEmpty || $0.localizedCaseInsensitiveContains(swapSearch) }, id: \.self) { name in
                     Button(name) {
@@ -834,68 +834,114 @@ struct TrainingSchedule: View {
         let dates = dates
         let saved = saved
         let active = active
-        return NavigationStack {
-            List {
-                Picker("Plan week", selection: Binding(get: { displayedWeek }, set: { week = $0 })) {
-                    ForEach(0...52, id: \.self) { Text($0 == 52 ? "Day 365" : "Week \($0 + 1)").tag($0) }
-                }
-                ForEach(Array(ordered.dropFirst(displayedWeek * 7).prefix(7)), id: \.self) { index in
+        let week = displayedWeek
+        let current = max(0, (ordered.lastIndex { dates[$0] <= today } ?? 0) / 7)
+        return PSheetShell {
+            HStack(alignment: .bottom, spacing: 0) {
+                PSheetTitle(kicker: week == 52 ? "Body · day 365" : "Body · week \(week + 1)",
+                            title: week == current ? "This week" : week == 52 ? "Last day" : "Week \(week + 1)")
+                Spacer(minLength: 4)
+                weekButton("Previous week", "chevron.left", to: week - 1)
+                weekButton("Next week", "chevron.right", to: week + 1)
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(ordered.dropFirst(week * 7).prefix(7)), id: \.self) { index in
                     if let session = NativeTraining.session(index) {
-                        DisclosureGroup {
-                            switch session {
-                            case .lift(_, let lifts):
-                                ForEach(lifts.indices, id: \.self) { item in
-                                    let lift = lifts[item]
-                                    LabeledContent(lift.name, value: "\(lift.count) × \(lift.minimum)–\(lift.maximum)")
-                                }
-                            case .recovery(_, let notes): Text(notes)
-                            }
-                            if log.root["bodyWeek"] != nil && !saved.contains(index) && index != active {
-                                Button("Swap dates") { selected = index }
-                            }
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(session.name)
-                                    Text(dates[index] + (saved.contains(index) ? " · Done" : "")).font(.prometheusCaption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                // Send this session to the task stack, to drop into a day later.
-                                Button {
-                                    let minutes: Int
-                                    if case .lift = session { minutes = 60 } else { minutes = 30 }
-                                    log.addToStack(session.name, pillar: "body", source: .workout(session: index), minutes: minutes)
-                                } label: {
-                                    Image(systemName: "plus").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                                        .frame(width: 32, height: 32).background(Palette.ink, in: Circle())
-                                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("Add \(session.name) to stack")
-                            }
-                        }
+                        sessionRow(session, index: index, date: dates[index], done: saved.contains(index),
+                                   canSwap: log.root["bodyWeek"] != nil && !saved.contains(index) && index != active)
                     }
+                }
+                let run = TaskStack.Source.own(pillar: "body", sub: "Cardio")
+                StackListRow(title: "Easy run", meta: "Any day · 30 min", added: log.isStacked("Easy run", source: run)) {
+                    log.addToStack("Easy run", pillar: "body", source: run, minutes: 30)
                 }
             }
-            .navigationTitle("Body plan")
-            .stackToast()
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .sheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
-                NavigationStack {
-                    List(ordered.filter { dates[$0] >= today && $0 != selected && !saved.contains($0) && $0 != active }, id: \.self) { target in
-                        Button {
-                            if let selected {
-                                var next = dates
-                                next.swapAt(selected, target)
-                                if log.update({ $0["bodyWeek"] = next }) { self.selected = nil }
+        } footer: { EmptyView() }
+        .stackToast()
+        .popupSheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
+            PSheet(kicker: NativeTraining.session(selected ?? 0)?.name ?? "Session", title: "Swap dates") {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(ordered.filter { dates[$0] >= today && $0 != selected && !saved.contains($0) && $0 != active }, id: \.self) { target in
+                        PRow(title: NativeTraining.session(target)?.name ?? "Session", meta: TodayFormat.headDate(dates[target]), divided: true) {
+                            PRoundAction(label: "Swap with \(NativeTraining.session(target)?.name ?? "session")",
+                                         systemImage: "arrow.left.arrow.right") {
+                                if let selected {
+                                    var next = dates
+                                    next.swapAt(selected, target)
+                                    if log.update({ $0["bodyWeek"] = next }) { self.selected = nil }
+                                }
                             }
-                        } label: {
-                            LabeledContent(NativeTraining.session(target)?.name ?? "Session", value: dates[target])
                         }
                     }
-                    .navigationTitle("Swap dates")
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { selected = nil } } }
+                    Rectangle().fill(Palette.stone).frame(height: 1)
                 }
+            }
+        }
+    }
+
+    @State private var open: Set<Int> = []
+
+    private func weekButton(_ label: String, _ image: String, to target: Int) -> some View {
+        Button { week = target } label: {
+            Image(systemName: image).font(.system(size: 13, weight: .bold))
+                .frame(width: 32, height: 32).background(Palette.bone, in: Circle())
+                .frame(width: 40, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
+        .opacity((0...52).contains(target) ? 1 : 0.35).disabled(!(0...52).contains(target))
+    }
+
+    private static func minutes(_ session: TrainingDay) -> Int {
+        guard case .lift(let name, _) = session else { return 30 }
+        return name.localizedCaseInsensitiveContains("accessories") ? 45 : 60
+    }
+
+    private static func shortDate(_ key: String) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEE d"
+        return formatter.string(from: BodyDate.date(key) ?? Date())
+    }
+
+    /// Tap a row to see the session and swap its date; "+" sends it to the stack.
+    private func sessionRow(_ session: TrainingDay, index: Int, date: String, done: Bool, canSwap: Bool) -> some View {
+        let expanded = open.contains(index)
+        let source = TaskStack.Source.workout(session: index)
+        let minutes = Self.minutes(session)
+        return VStack(alignment: .leading, spacing: 0) {
+            StackListRow(title: session.name,
+                         meta: Self.shortDate(date) + " · " + (done ? "Done" : TodayFormat.length(minutes)),
+                         added: log.isStacked(session.name, source: source),
+                         tap: { withAnimation(.smooth(duration: 0.2)) { if expanded { open.remove(index) } else { open.insert(index) } } }) {
+                log.addToStack(session.name, pillar: "body", source: source, minutes: minutes)
+            }
+            .accessibilityHint(expanded ? "Hides the session" : "Shows the session")
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    switch session {
+                    case .lift(_, let lifts):
+                        ForEach(lifts.indices, id: \.self) { item in
+                            let lift = lifts[item]
+                            HStack {
+                                Text(lift.name).font(.prometheusSmall)
+                                Spacer()
+                                Text("\(lift.count) × \(lift.minimum)–\(lift.maximum)").font(.prometheusSmall).foregroundStyle(Palette.muted)
+                            }
+                        }
+                    case .recovery(_, let notes):
+                        Text(notes).font(.prometheusSmall).foregroundStyle(Palette.muted)
+                    }
+                    if canSwap {
+                        Button { selected = index } label: {
+                            Label("Swap dates", systemImage: "arrow.left.arrow.right").font(.prometheus(14, .bold))
+                                .padding(.horizontal, 14).frame(minHeight: 40).background(Palette.paper, in: Capsule())
+                        }
+                        .buttonStyle(.plain).padding(.top, 4)
+                    }
+                }
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.vertical, 12)
             }
         }
     }
