@@ -77,7 +77,7 @@ struct BlockEditSheet: View {
         if blocks[i]["pillar"] as? String != pillar {
             blocks[i]["pillar"] = pillar
             // The old pillar's area or trait no longer applies.
-            for tag in ["area", "trait", "bodyType"] { blocks[i].removeValue(forKey: tag) }
+            for tag in ["area", "trait", "bodyType", "session"] { blocks[i].removeValue(forKey: tag) }
         }
         let moved = start != PlanMath.start(blocks[i]), resized = length != PlanMath.length(blocks[i])
         if moved, let start { PlanMath.move(&blocks, id: id, to: start) }

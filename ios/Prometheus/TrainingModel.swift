@@ -78,6 +78,8 @@ struct NativeRun: Codable {
     var restUntil: Double?
     /// When the running split or interval set started (ms), while one is going.
     var clock: Double? = nil
+    /// The Today block this workout was opened from; finishing it ticks that block.
+    var blockId: String? = nil
 }
 
 // MARK: Cardio

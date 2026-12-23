@@ -90,6 +90,8 @@ enum TaskStack {
                                     "start": start, "len": minutes(item), "done": false]
         let source = Source(item["source"])
         if let tag = source.tag, let value = source.value { block[tag] = value }
+        // A training-week session remembers which one it is, so ticking it opens that workout.
+        if source.kind == "workout", let session = source.value.flatMap(Int.init) { block["session"] = session }
         return block
     }
 

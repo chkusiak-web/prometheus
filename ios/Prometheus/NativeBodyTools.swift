@@ -25,7 +25,8 @@ struct BodyToolView: View {
     @State private var tasks = ""
     @State private var bedtime = Date()
     @State private var wake = Date()
-    @State private var quality = 3
+    /// Empty until picked; Save sleep waits for it.
+    @State private var quality: Int?
     @State private var knee = ""
     @State private var notes = ""
 
@@ -226,7 +227,8 @@ struct BodyToolView: View {
             PChips(label: "Quality", value: $quality, low: "Rough", high: "Great",
                    selectedFill: Color(hex: "#1B2A78"))
         } footer: {
-            PPrimaryButton(title: "Save sleep") {
+            PPrimaryButton(title: "Save sleep", enabled: quality != nil) {
+                guard let quality else { return }
                 if log.updateDay(key, { $0["sleep"] = ["bed": BodyDate.minutes(bedtime), "wake": BodyDate.minutes(wake), "quality": quality] }) { dismiss() }
             }
         }
@@ -342,10 +344,12 @@ struct BodyToolView: View {
             bigReward = plan?["big"] as? String ?? "$25 to the gear fund"
             tasks = (plan?["wh"] as? [String] ?? ["Take a walk", "Tidy your desk", "Do the dishes"]).joined(separator: "\n")
         case .sleep:
-            let old = log.dayMap[key]?["sleep"] as? [String: Int]
-            bedtime = Calendar.current.startOfDay(for: day).addingTimeInterval(Double(old?["bed"] ?? 1320) * 60)
-            wake = Calendar.current.startOfDay(for: day).addingTimeInterval(Double(old?["wake"] ?? 420) * 60)
-            quality = min(5, max(1, old?["quality"] ?? 3))
+            // This day's sleep if logged; else the times of the last night you logged, with quality left to pick.
+            let saved = log.dayMap[key]?["sleep"] as? [String: Int]
+            let times = saved ?? NativeLog.lastSleep(before: key, in: log.dayMap)
+            bedtime = Calendar.current.startOfDay(for: day).addingTimeInterval(Double(times?["bed"] ?? 1320) * 60)
+            wake = Calendar.current.startOfDay(for: day).addingTimeInterval(Double(times?["wake"] ?? 420) * 60)
+            quality = saved?["quality"].map { min(5, max(1, $0)) }
         case .steps: number = ((log.root["steps"] as? [String: Int])?[key]).map { String($0) } ?? ""
         case .review:
             let saved = (log.root["bodyReviews"] as? [String: [String: Any]])?[sunday]
@@ -353,5 +357,13 @@ struct BodyToolView: View {
             knee = saved?["knee"] as? String ?? ""
             notes = saved?["notes"] as? String ?? ""
         }
+    }
+}
+
+extension NativeLog {
+    /// The most recent night logged before `key` (bed and wake minutes), within the last 60 days.
+    static func lastSleep(before key: String, in days: [String: [String: Any]]) -> [String: Int]? {
+        (1...60).lazy.compactMap { days[BodyDate.add(key, days: -$0)]?["sleep"] as? [String: Int] }
+            .first { $0["bed"] != nil && $0["wake"] != nil }
     }
 }

@@ -440,7 +440,7 @@ struct PlanTomorrowView: View {
 
     private func fill(_ block: [String: Any]) -> Color {
         if PlanMath.isFixed(block) { return .clear }
-        if block["done"] as? Bool == true { return Color(hex: "#3A3A3F") }
+        if block["done"] as? Bool == true { return Palette.doneFillDark }
         if block["hero"] as? Bool == true { return TodayPalette.green }
         return Palette.task(block["pillar"] as? String)
     }
@@ -452,11 +452,14 @@ struct PlanTomorrowView: View {
         let start = dragging?.id == id ? dragging!.start : PlanMath.start(block) ?? 0
         let length = resizing?.id == id ? resizing!.length : PlanMath.length(block)
         let lifted = dragging?.id == id || resizing?.id == id
-        let ink: Color = pinned ? Color(hex: "#B9B3AA") : block["hero"] as? Bool == true ? .white : Palette.taskInk(block["pillar"] as? String)
+        let done = block["done"] as? Bool == true
+        let ink: Color = pinned ? Color(hex: "#B9B3AA") : done ? Palette.doneInkDark
+            : block["hero"] as? Bool == true ? .white : Palette.taskInk(block["pillar"] as? String)
         let height = max(14, y(start + length) - y(start) - 2)
         let name = block["name"] as? String ?? "Block"
         HStack(alignment: length < 30 ? .center : .top, spacing: 6) {
-            Text(name).font(.paper13()).strikethrough(block["done"] as? Bool == true).lineLimit(1).minimumScaleFactor(0.4)
+            if done { Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).accessibilityHidden(true) }
+            Text(name).font(.paper13()).lineLimit(1).minimumScaleFactor(0.4)
             if block["carried"] as? Bool == true {
                 Text("· carried").font(.paper13()).opacity(0.7).lineLimit(1).minimumScaleFactor(0.4).layoutPriority(-1)
             }

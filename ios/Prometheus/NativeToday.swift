@@ -120,6 +120,11 @@ struct NativeTodayView: View {
     @State private var review = false
     @State private var wonMoment = false
     @State private var completions = 0
+    /// A workout opened by ticking its block; finishing it ticks the block.
+    @State private var workout: WorkoutIntent?
+    @State private var pendingWorkout: WorkoutIntent?
+    /// Which catch-up item the card is on; Next steps through them.
+    @State private var catchUpIndex = 0
 
     private var today: String { BodyDate.today }
     private var blocks: [[String: Any]] { log.blocks(today) }
@@ -133,11 +138,9 @@ struct NativeTodayView: View {
                (log.root["bodyReviews"] as? [String: Any])?[today] == nil {
                 Button("Sunday review due") { review = true }.buttonStyle(PrometheusPill())
             }
-            if ForfeitCard.shows(forfeit) { ForfeitCard(log: log, today: today, entry: $forfeit) }
-            if let missed = missedPrompt { doItNow(missed) }
+            catchUpCard(mins)
             upNext(mins)
             untimedBar(mins)
-            if mins >= 18 * 60 && !closed { closeCard }
             agenda(mins)
         }
         .padding(.horizontal, 16)
@@ -157,11 +160,16 @@ struct NativeTodayView: View {
         }
         .onChange(of: acting == nil) { _, closed in
             if closed, let next = pendingEdit { pendingEdit = nil; editing = next }
+            if closed, let next = pendingWorkout { pendingWorkout = nil; workout = next }
+        }
+        .fullScreenCover(item: $workout) { intent in
+            NavigationStack { NativeWorkoutView(log: log, intent: intent) }
         }
         .popupSheet(isPresented: $review) { BodyToolView(log: log, tool: .review) }
         .fullScreenCover(isPresented: $closing) { CloseDayView(log: log) }
         .popupSheet(item: $acting) { block in
-            BlockActions(log: log, block: block, done: { toggle(block.id) }, edit: { pendingEdit = block },
+            BlockActions(log: log, block: block, logsSets: needsLogging(block.raw),
+                         done: { toggle(block.id) }, edit: { pendingEdit = block },
                          change: { change in log.updateBlocks(today) { change(&$0) } },
                          move: { day, minute in moveBlock(block.id, to: day, at: minute) })
         }
@@ -295,12 +303,7 @@ struct NativeTodayView: View {
     /// Never show a block that has already ended as "up next": prefer the next
     /// live block, then an unscheduled one, then the latest missed block, labelled so.
     private func nextBlock(_ mins: Int) -> [String: Any]? {
-        let open = blocks.filter { $0["done"] as? Bool != true }
-        let upcoming = open.first { block in
-            guard let start = block["start"] as? Int else { return false }
-            return start + (block["len"] as? Int ?? 30) > mins
-        }
-        return upcoming ?? open.first { !($0["start"] is Int) } ?? open.last
+        CatchUp.next(blocks, now: mins)?.block
     }
 
     /// One untimed task at a time, under Up Next. The next one shows once it's done or skipped.
@@ -315,11 +318,13 @@ struct NativeTodayView: View {
 
     @ViewBuilder
     private func upNext(_ mins: Int) -> some View {
-        let next = nextBlock(mins)
-        if let next, let block = AgendaBlock(next) {
+        let upcoming = CatchUp.next(blocks, now: mins)
+        // A task whose time has passed waits in the catch-up card instead.
+        if let upcoming, !upcoming.missed, let block = AgendaBlock(upcoming.block) {
+            let next = upcoming.block
             let pillar = next["pillar"] as? String
             let fill = pillar == "todo" ? Palette.muted : Palette.pillar(pillar)
-            let ink: Color = ["mind", "body", "todo"].contains(pillar ?? "") ? .white : Palette.ink
+            let ink = Palette.text(on: fill)
             HStack(alignment: .bottom, spacing: 12) {
                 Button { acting = block } label: {
                     VStack(alignment: .leading, spacing: 8) {
@@ -327,7 +332,8 @@ struct NativeTodayView: View {
                         FitTitle(text: next["name"] as? String ?? "Block", color: ink)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                PRoundAction(label: "Mark \(next["name"] as? String ?? "block") done", systemImage: PRoundAction.done) { toggle(block.id) }
+                PRoundAction(label: (needsLogging(next) ? "Log sets for " : "Mark done: ") + (next["name"] as? String ?? "block"),
+                             systemImage: PRoundAction.done) { toggle(block.id) }
             }
             .foregroundStyle(ink)
             .padding(.vertical, 14).padding(.leading, 16).padding(.trailing, 14)
@@ -340,7 +346,7 @@ struct NativeTodayView: View {
                     withAnimation(.spring(duration: 0.3)) { swipe = 0 }
                 })
             .accessibilityHint("Swipe right to mark done")
-        } else {
+        } else if upcoming == nil {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(blocks.isEmpty ? "Nothing planned" : "All done").font(.paper15())
@@ -374,54 +380,102 @@ struct NativeTodayView: View {
         return parts.joined(separator: " · ")
     }
 
-    // MARK: Do it now, close the day
+    // MARK: Catch up
 
-    private func doItNow(_ missed: (date: String, task: String, recorded: [String], alternative: String?)) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("MISSED YESTERDAY’S " + missed.recorded.joined(separator: " AND ").uppercased())
-                .font(.prometheusLabel).opacity(0.85)
+    /// Forfeit, make-up task, missed task and Close the day, one at a time, with a count.
+    @ViewBuilder
+    private func catchUpCard(_ mins: Int) -> some View {
+        let makeUp = missedPrompt
+        let items = CatchUp.items(forfeit: ForfeitCard.shows(forfeit), makeUp: makeUp != nil, blocks: blocks, now: mins, closed: closed)
+        if !items.isEmpty {
+            let position = catchUpIndex % items.count
             HStack(spacing: Spacing.text) {
-                Text("Do it now: " + missed.task)
-                    .font(.prometheusCondensed(26)).textCase(.uppercase)
-                    .lineLimit(2).minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                PRoundAction(label: "Done", systemImage: PRoundAction.done, fill: .white, ink: Palette.ink) {
-                    saveMissed(missed.date, recorded: missed.recorded, task: missed.task, done: true)
+                catchUpRow(items[position], count: items.count > 1 ? "\(position + 1)/\(items.count)" : nil, makeUp: makeUp)
+                if items.count > 1 {
+                    Button { withAnimation(.smooth(duration: 0.2)) { catchUpIndex = position + 1 } } label: {
+                        Image(systemName: "chevron.right").font(.system(size: 15, weight: .bold))
+                            .frame(width: 36, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Next catch-up item, \(position + 1) of \(items.count)")
                 }
-                if let next = missed.alternative {
-                    PRoundAction(label: "Skip, show another task", systemImage: PRoundAction.skip, fill: .white.opacity(0.18), ink: .white) {
-                        saveMissed(missed.date, recorded: missed.recorded, task: next, done: false)
+            }
+            .foregroundStyle(.white)
+            .padding(.vertical, 12).padding(.leading, 16).padding(.trailing, items.count > 1 ? 4 : 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.ink, in: RoundedRectangle(cornerRadius: 18))
+        }
+    }
+
+    @ViewBuilder
+    private func catchUpRow(_ item: CatchUp.Item, count: String?, makeUp: (date: String, task: String, recorded: [String], alternative: String?)?) -> some View {
+        switch item {
+        case .forfeit:
+            let size = forfeit?["size"] as? String ?? "S"
+            let misses = forfeit?["misses"] as? Int ?? 1
+            catchUpLine(count: count, kicker: "Yesterday wasn’t won · " + (NativeLog.forfeitSizes[size] ?? "Small") + " · "
+                            + ["1st", "2nd", "3rd"][min(2, max(0, misses - 1))] + " miss",
+                        title: "Forfeit: " + (forfeit?["name"] as? String ?? "")) {
+                Button("Got it") {
+                    log.acknowledgeForfeit(for: today)
+                    forfeit?["done"] = true
+                }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
+            }
+        case .makeUp:
+            if let missed = makeUp {
+                catchUpLine(count: count, kicker: "Missed yesterday’s " + missed.recorded.joined(separator: " and "), title: "Do it now: " + missed.task) {
+                    PRoundAction(label: "Done", systemImage: PRoundAction.done, fill: .white, ink: Palette.ink) {
+                        saveMissed(missed.date, recorded: missed.recorded, task: missed.task, done: true)
+                    }
+                    if let next = missed.alternative {
+                        PRoundAction(label: "Skip, show another task", systemImage: PRoundAction.skip, fill: .white.opacity(0.18), ink: .white) {
+                            saveMissed(missed.date, recorded: missed.recorded, task: next, done: false)
+                        }
+                    }
+                }
+                .onAppear {
+                    // First showing: pick the task at random and keep it, as the web app does.
+                    if (log.root["withholds"] as? [String: Any])?[missed.date] == nil {
+                        let task = ([missed.task] + [missed.alternative].compactMap { $0 }).randomElement() ?? missed.task
+                        saveMissed(missed.date, recorded: missed.recorded, task: task, done: false)
                     }
                 }
             }
-        }
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Spacing.card)
-        .onAppear {
-            // First showing: pick the task at random and keep it, as the web app does.
-            if (log.root["withholds"] as? [String: Any])?[missed.date] == nil {
-                let task = ([missed.task] + [missed.alternative].compactMap { $0 }).randomElement() ?? missed.task
-                saveMissed(missed.date, recorded: missed.recorded, task: task, done: false)
+        case .missed(let id):
+            if let raw = blocks.first(where: { PlanMath.id($0) == id }), let block = AgendaBlock(raw) {
+                catchUpLine(count: count, kicker: upNextLabel(raw), title: raw["name"] as? String ?? "Block", open: { acting = block }) {
+                    PRoundAction(label: (needsLogging(raw) ? "Log sets for " : "Mark done: ") + (raw["name"] as? String ?? "block"),
+                                 systemImage: PRoundAction.done, fill: .white, ink: Palette.ink) { toggle(id) }
+                }
+            }
+        case .close:
+            catchUpLine(count: count, kicker: "Tonight", title: "Close the day", open: { closing = true }) {
+                Button("Close") { closing = true }.buttonStyle(PrometheusPill(fill: .white, ink: Palette.ink))
+                    .accessibilityLabel("Close the day")
             }
         }
-        .background(Palette.ink, in: RoundedRectangle(cornerRadius: 18))
     }
 
-    private var closeCard: some View {
-        Button { closing = true } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("TONIGHT").font(.prometheusLabel).tracking(0.9).foregroundStyle(TodayPalette.pastText)
-                    Text("Close the day").font(.prometheusCondensed(26)).textCase(.uppercase)
-                }
-                Spacer()
-                Text("›").font(.prometheus(28))
-            }
-            .foregroundStyle(.white)
-            .padding(.vertical, 14).padding(.horizontal, 16)
-            .background(Palette.ink, in: RoundedRectangle(cornerRadius: 18))
-        }.buttonStyle(.plain)
+    /// One catch-up item: a small kicker over a one-line condensed title, actions on the right.
+    /// One catch-up item: "Catch up · 1 of 3" and a kicker over a one-line condensed title,
+    /// actions on the right. Tapping the text opens the item where there's somewhere to go.
+    private func catchUpLine<Actions: View>(count: String?, kicker: String, title: String, open: (() -> Void)? = nil,
+                                            @ViewBuilder actions: () -> Actions) -> some View {
+        let text = VStack(alignment: .leading, spacing: 2) {
+            (Text((["Catch up", count].compactMap { $0 }.joined(separator: " ") + " · ").uppercased()).foregroundStyle(TodayPalette.pastText)
+                + Text(kicker.uppercased()).foregroundStyle(.white.opacity(0.85)))
+                .font(.paperLabel).tracking(0.6).lineLimit(2).minimumScaleFactor(0.8)
+            Text(title).font(.prometheusCondensed(26)).textCase(.uppercase)
+                .lineLimit(1).minimumScaleFactor(0.5)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        // At the largest text sizes the buttons go under the text, so neither is cut short.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(alignment: .center, spacing: Spacing.text))
+        return layout {
+            if let open { Button(action: open) { text }.buttonStyle(.plain) } else { text }
+            HStack(spacing: Spacing.text) { actions() }.lineLimit(1)
+        }
     }
 
     // MARK: Agenda
@@ -565,18 +619,17 @@ struct NativeTodayView: View {
         let pillar = block["pillar"] as? String
         let len = block["len"] as? Int ?? 30
         let name = block["name"] as? String ?? "Block"
-        let fill = done ? Color(hex: "#77716A") : pillar == "todo" ? Palette.muted : Palette.pillar(pillar)
+        let fill = done ? Palette.doneFill : Palette.task(pillar)
         return HStack(alignment: tall || len < 30 ? .center : .top, spacing: 6) {
-            Text(name).font(tall ? .paper15() : .paper13())
-                .strikethrough(done).lineLimit(1)
+            if done { Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).accessibilityHidden(true) }
+            Text(name).font(tall ? .paper15() : .paper13()).lineLimit(1)
             Spacer(minLength: 0)
-            Text(TodayFormat.length(len)).font(tall ? .paper15(500) : .paper13(500)).strikethrough(done).opacity(0.8).lineLimit(1)
+            Text(TodayFormat.length(len)).font(tall ? .paper15(500) : .paper13(500)).opacity(done ? 1 : 0.8).lineLimit(1)
         }
         .padding(.horizontal, tall ? 14 : 10).padding(.vertical, tall ? 0 : len < 30 ? 2 : 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: tall ? .leading : .topLeading)
-        .foregroundStyle(pillar == "soul" && !done ? Palette.ink : .white)
+        .foregroundStyle(done ? Palette.doneInk : Palette.taskInk(pillar))
         .background(fill, in: RoundedRectangle(cornerRadius: 10))
-        .opacity(done ? 0.45 : 1)
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .onTapGesture { acting = AgendaBlock(block) }
         .accessibilityElement(children: .combine)
@@ -584,7 +637,7 @@ struct NativeTodayView: View {
         .accessibilityHint(PlanMath.isFixed(block) ? "" : "Opens the block. Touch and hold to drag it.")
         .accessibilityActions {
             if let item = AgendaBlock(block) {
-                Button(done ? "Mark not done" : "Done") { toggle(item.id) }
+                Button(done ? "Mark not done" : needsLogging(block) ? "Log sets" : "Done") { toggle(item.id) }
                 if !PlanMath.isFixed(block) {
                     Button("15 minutes later") { log.updateBlocks(today) { PlanMath.move(&$0, id: item.id, to: (block["start"] as? Int ?? 0) + 15) } }
                     Button("15 minutes earlier") { log.updateBlocks(today) { PlanMath.move(&$0, id: item.id, to: (block["start"] as? Int ?? 0) - 15) } }
@@ -661,7 +714,20 @@ struct NativeTodayView: View {
 
     // MARK: Actions
 
+    /// Finished workouts, to tell whether a workout block still needs its sets logged.
+    private var finishedRuns: [NativeRun] { log.workouts.compactMap { log.decode($0, as: NativeRun.self) } }
+
+    private func needsLogging(_ block: [String: Any]) -> Bool {
+        WorkoutBlocks.needsLogging(block, finished: finishedRuns)
+    }
+
     private func toggle(_ id: String) {
+        // A workout isn't ticked by hand: it opens to log sets, and finishing it ticks the block.
+        if let block = blocks.first(where: { PlanMath.id($0) == id }), needsLogging(block) {
+            let intent = WorkoutBlocks.intent(for: block)
+            if acting != nil { pendingWorkout = intent } else { workout = intent }
+            return
+        }
         let before = log.dayStatus(today).won
         log.updateBlocks(today) { entries in
             guard let i = entries.firstIndex(where: { $0["id"] as? String == id }) else { return }
@@ -775,6 +841,8 @@ struct BlockActions: View {
     @Environment(\.dismiss) private var dismiss
     let log: NativeLog
     let block: AgendaBlock
+    /// A workout still to log: the first row opens it instead of ticking.
+    var logsSets = false
     let done: () -> Void
     let edit: () -> Void
     let change: ((inout [[String: Any]]) -> Void) -> Void
@@ -800,9 +868,9 @@ struct BlockActions: View {
                     VStack(spacing: 0) {
                         Button { done(); dismiss() } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: isDone ? "arrow.uturn.backward" : "checkmark").font(.system(size: 12, weight: .bold))
+                                Image(systemName: isDone ? "arrow.uturn.backward" : logsSets ? "dumbbell" : "checkmark").font(.system(size: 12, weight: .bold))
                                     .frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white, lineWidth: 2))
-                                Text(isDone ? "Not done" : "Done").font(.paper15()).lineLimit(1)
+                                Text(isDone ? "Not done" : logsSets ? "Log sets" : "Done").font(.paper15()).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .foregroundStyle(.white).padding(.horizontal, 14).frame(minHeight: 50)
