@@ -3,7 +3,11 @@ import SwiftUI
 struct NativeWorkoutView: View {
     @Environment(\.dismiss) private var dismiss
     let log: NativeLog
+    /// Set when opened by ticking a workout on Today: that block's session, template or activity.
+    var intent: WorkoutIntent? = nil
     @State private var run: NativeRun?
+    /// A training-week session other than today's, picked by `intent`.
+    @State private var sessionPick: Int?
     @State private var swapIndex: Int?
     @State private var swapSearch = ""
     @State private var discard = false
@@ -18,11 +22,11 @@ struct NativeWorkoutView: View {
 
     private let today = BodyDate.today
     private var dates: [String] { NativeTraining.dates(in: log.root, today: today) }
-    private var index: Int? { dates.firstIndex(of: today) }
+    private var index: Int? { sessionPick ?? dates.firstIndex(of: today) }
     private var prior: [NativeRun] { log.workouts.compactMap { log.decode($0, as: NativeRun.self) } }
     private var completed: Bool {
         prior.contains { workout in
-            workout.bodySession != nil && (workout.bodySession == index || workout.day == today) &&
+            workout.bodySession != nil && (workout.bodySession == index || (sessionPick == nil && workout.day == today)) &&
                 workout.endedAt != nil && workout.ex.contains { $0.sets.contains { $0.done && $0.r > 0 } }
         }
     }
@@ -97,7 +101,14 @@ struct NativeWorkoutView: View {
         .toolbar(.hidden, for: .navigationBar)
         .preferredColorScheme(run == nil && summary == nil ? .light : .dark)
         .popupSheet(isPresented: $showingSchedule) { TrainingSchedule(log: log, today: today) }
-        .onAppear { run = log.decode(log.root["run"], as: NativeRun.self) }
+        .onAppear {
+            run = log.decode(log.root["run"], as: NativeRun.self)
+            if run == nil, let intent {
+                if let session = intent.session { sessionPick = session }
+                else if let template = intent.template { pick(template) }
+                else if let cardio = intent.cardio { pickCardio(cardio) }
+            }
+        }
         .confirmationDialog("Discard this workout?", isPresented: $discard) {
             Button("Discard workout", role: .destructive) {
                 if log.update({ $0["run"] = NSNull() }) { run = nil }
@@ -202,7 +213,7 @@ struct NativeWorkoutView: View {
         let distance = last?.sets.last(where: \.done)?.d ?? 1.5
         let walk = NativeExercise(name: "Walk", sets: [NativeSet(w: 0, r: 30, d: distance)], restSeconds: 0, cardio: true)
         persist(NativeRun(id: UUID().uuidString, name: "Easy walk", day: today, startedAt: NativeTraining.now,
-                          ex: [walk], cur: 0, bodySession: index))
+                          ex: [walk], cur: 0, bodySession: index, blockId: intent?.blockId))
     }
 
     /// What the preview row says under an exercise's name.
@@ -721,7 +732,7 @@ struct NativeWorkoutView: View {
     private func start(_ name: String, lifts: [LiftPrescription], index: Int?) {
         guard run == nil, !lifts.isEmpty, index == nil || !completed else { return }
         let workout = NativeRun(id: UUID().uuidString, name: name, day: today, startedAt: NativeTraining.now,
-            ex: lifts.map { NativeTraining.exercise($0, prior: prior) }, cur: 0, bodySession: index)
+            ex: lifts.map { NativeTraining.exercise($0, prior: prior) }, cur: 0, bodySession: index, blockId: intent?.blockId)
         persist(workout)
     }
 
@@ -784,13 +795,19 @@ struct NativeWorkoutView: View {
             var days = root["days"] as? [String: [String: Any]] ?? [:]
             var day = days[finished.day] ?? ["blocks": [[String: Any]]()]
             var blocks = day["blocks"] as? [[String: Any]] ?? []
-            let date = Date(timeIntervalSince1970: finished.startedAt / 1000)
-            let hour = Calendar.current.component(.hour, from: date)
-            let minute = Calendar.current.component(.minute, from: date)
-            let start = (hour < 4 ? hour + 24 : hour) * 60 + minute
-            let duration = max(15, Int(((NativeTraining.now - finished.startedAt) / 900_000).rounded()) * 15)
-            blocks.append(["id": UUID().uuidString, "name": finished.name, "pillar": "body",
-                           "start": start, "len": duration, "done": true, "doneAt": NativeTraining.now])
+            if let planned = WorkoutBlocks.blockToTick(blocks, run: finished) {
+                // The planned block for this workout: tick it where it is, rather than adding another.
+                blocks[planned]["done"] = true
+                blocks[planned]["doneAt"] = NativeTraining.now
+            } else {
+                let date = Date(timeIntervalSince1970: finished.startedAt / 1000)
+                let hour = Calendar.current.component(.hour, from: date)
+                let minute = Calendar.current.component(.minute, from: date)
+                let start = (hour < 4 ? hour + 24 : hour) * 60 + minute
+                let duration = max(15, Int(((NativeTraining.now - finished.startedAt) / 900_000).rounded()) * 15)
+                blocks.append(["id": UUID().uuidString, "name": finished.name, "pillar": "body",
+                               "start": start, "len": duration, "done": true, "doneAt": NativeTraining.now])
+            }
             day["blocks"] = blocks.sorted { ($0["start"] as? Int ?? 0) < ($1["start"] as? Int ?? 0) }
             days[finished.day] = day
             root["days"] = days

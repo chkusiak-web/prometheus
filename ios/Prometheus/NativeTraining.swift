@@ -210,3 +210,30 @@ enum NativeTraining {
         try JSONSerialization.jsonObject(with: JSONEncoder().encode(run))
     }
 }
+
+extension WorkoutBlocks {
+    /// Every training-week session, workout template and cardio activity, by `baseName`.
+    static let names: Set<String> = {
+        var all = Set((0..<NativeTraining.totalDays).compactMap { NativeTraining.session($0).map { baseName($0.name) } })
+        all.formUnion(NativeTraining.templates.map { baseName($0.0) })
+        all.formUnion(NativeTraining.cardio.map(baseName))
+        return all
+    }()
+
+    static func needsLogging(_ block: [String: Any], finished: [NativeRun]) -> Bool {
+        needsLogging(block, finished: finished, names: names)
+    }
+
+    static func blockToTick(_ blocks: [[String: Any]], run: NativeRun) -> Int? {
+        blockToTick(blocks, run: run, names: names)
+    }
+
+    /// What to open for a block: its session, else a template or cardio activity of the same name.
+    static func intent(for block: [String: Any]) -> WorkoutIntent {
+        let key = baseName(block["name"] as? String ?? "")
+        let cardio = NativeTraining.cardio.first { baseName($0) == key }
+            ?? (block["bodyType"] as? String == "Cardio" && key.contains("run") ? "Run" : nil)
+        return WorkoutIntent(blockId: PlanMath.id(block) ?? "", session: block["session"] as? Int,
+                             template: NativeTraining.templates.firstIndex { baseName($0.0) == key }, cardio: cardio)
+    }
+}

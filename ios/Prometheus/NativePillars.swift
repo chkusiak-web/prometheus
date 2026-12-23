@@ -239,12 +239,14 @@ private struct EmotionCheckIn: View {
     let log: NativeLog
     @State private var corner: HabitCatalog.Corner?
     @State private var word: String?
-    @State private var stress = 3
-    @State private var drive = 3
+    /// Empty until picked, so a quick save never records a level you didn't choose.
+    @State private var stress: Int?
+    @State private var drive: Int?
     @State private var addedQuest: (name: String, reason: String)?
 
     /// Stress 4–5, Drive 1 or Drive 5 puts a short Emotion quest on today (as on the web).
     private func emotionQuest() -> (name: String, reason: String)? {
+        guard let stress, let drive else { return nil }
         let area = stress >= 4 ? "Stress" : drive == 1 ? "Drive" : drive == 5 ? "Stability" : nil
         guard let area, let all = HabitCatalog.current?.tasks[area], !all.isEmpty else { return nil }
         let onToday = Set(log.blocks(BodyDate.today).compactMap { $0["name"] as? String })
@@ -254,6 +256,9 @@ private struct EmotionCheckIn: View {
         let reason = stress >= 4 ? "stress is high" : drive == 1 ? "drive is low" : "drive is maxed out"
         return (task.name, reason)
     }
+
+    /// A word and both levels: Save stays off until all three are picked.
+    private var ready: Bool { word != nil && stress != nil && drive != nil }
 
     var body: some View {
         let entries = log.root["checkins"] as? [[String: Any]] ?? []
@@ -292,7 +297,7 @@ private struct EmotionCheckIn: View {
                                 Text(choice).font(.prometheusBodySemibold)
                                     .lineLimit(1).minimumScaleFactor(0.60)
                                     .padding(.horizontal, 3).frame(maxWidth: .infinity, minHeight: 44)
-                                    .foregroundStyle(word == choice || corner.n == "Spent" ? .white : Palette.ink)
+                                    .foregroundStyle(word == choice ? .white : Palette.text(on: Color(hex: corner.color)))
                                     .background(word == choice ? Palette.ink : Color(hex: corner.color), in: RoundedRectangle(cornerRadius: 10))
                             }.buttonStyle(.plain)
                                 .accessibilityAddTraits(word == choice ? .isSelected : [])
@@ -303,7 +308,7 @@ private struct EmotionCheckIn: View {
                     PChips(label: "Stress", value: $stress, low: "Calm", high: "Maxed")
                     PChips(label: "Drive", value: $drive, low: "Flat", high: "Fired up")
                     Button {
-                        guard let word else { return }
+                        guard let word, let stress, let drive else { return }
                         if log.update({ root in
                             var checkins = root["checkins"] as? [[String: Any]] ?? []
                             checkins.append(["ts": NativeTraining.now, "day": BodyDate.today,
@@ -314,7 +319,7 @@ private struct EmotionCheckIn: View {
                         }
                     } label: {
                         Text("Save check-in").frame(maxWidth: .infinity)
-                    }.buttonStyle(PrometheusPill()).disabled(word == nil).opacity(word == nil ? 0.5 : 1)
+                    }.buttonStyle(PrometheusPill()).disabled(!ready).opacity(ready ? 1 : 0.5)
                 } else {
                     Text("HOW ARE YOU FEELING?")
                         .font(Archivo.display(44))
@@ -323,7 +328,7 @@ private struct EmotionCheckIn: View {
                         ForEach(HabitCatalog.current?.corners ?? [], id: \.n) { item in
                             Button { corner = item } label: {
                                 Text(item.n).font(.prometheusHeading)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Palette.text(on: Color(hex: item.color)))
                                     .padding(14)
                                     .frame(maxWidth: .infinity, minHeight: 150, alignment: .bottomLeading)
                                     .background(Color(hex: item.color), in: RoundedRectangle(cornerRadius: 22))
@@ -441,7 +446,8 @@ struct CloseDayView: View {
     @Environment(\.dismiss) private var dismiss
     let log: NativeLog
     var triangleOnly = false
-    @State private var rating = 3
+    /// Empty until you pick one: nothing is answered for you.
+    @State private var rating: Int?
     @State private var traits: Set<String> = []
     @State private var stage = 1
     @State private var reflection = ""
@@ -465,7 +471,7 @@ struct CloseDayView: View {
             else if stage == 1 { evening }
             else if stage == 3 {
                 // Step 3 is the Plan tomorrow screen; its Lock it in also saves the rating and triangle.
-                PlanTomorrowView(log: log, closing: true, onBack: { stage = 2 },
+                PlanTomorrowView(log: log, closing: true, onBack: { stage = 2; saveProgress() },
                                  beforeSave: { root in closeFields(&root) }, onLocked: { stage = 6 })
             }
             else { sleepWell }
@@ -476,11 +482,15 @@ struct CloseDayView: View {
         .preferredColorScheme(ink == .white ? .dark : .light)
         .animation(.smooth(duration: 0.25), value: stage)
         .onAppear {
-            let day = log.dayMap[BodyDate.today]
-            rating = min(5, max(1, day?["rating"] as? Int ?? 3))
-            traits = Set(day?["triangle"] as? [String] ?? [])
-            reflection = day?["reflection"] as? String ?? ""
+            let day = log.dayMap[BodyDate.today] ?? [:]
+            rating = (day["rating"] as? Int).map { min(5, max(1, $0)) }
+            traits = Set(day["triangle"] as? [String] ?? [])
+            reflection = day["reflection"] as? String ?? ""
+            // Pick up where you stopped.
+            if !triangleOnly { stage = CloseDayProgress.resumeStep(day) }
         }
+        // Closing early keeps what you've done so far.
+        .onDisappear { if stage < 6 { saveProgress() } }
     }
 
     /// The trait lived least over the last 30 days; the soul prompt asks about it.
@@ -522,7 +532,7 @@ struct CloseDayView: View {
                 .lineLimit(6...12).font(.prometheusBody).padding(14)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
                 .background(.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
-            PPrimaryButton(title: "Done", fill: .white, ink: Palette.ink) { stage = 2 }
+            PPrimaryButton(title: "Done", fill: .white, ink: Palette.ink, enabled: rating != nil) { stage = 2; saveProgress() }
         }
     }
 
@@ -541,11 +551,11 @@ struct CloseDayView: View {
                 Spacer()
                 // Round Done / Skip pair; inverted (white) because this screen is ink.
                 PRoundAction(label: "Done", systemImage: PRoundAction.done, fill: .white, ink: Palette.ink) {
-                    if triangleOnly { save() } else { stage = 3 }
+                    if triangleOnly { save() } else { stage = 3; saveProgress() }
                 }
                 .disabled(traits.count != 3).opacity(traits.count == 3 ? 1 : 0.4)
                 if !triangleOnly {
-                    PRoundAction(label: "Skip", systemImage: PRoundAction.skip, fill: .white.opacity(0.18), ink: .white) { stage = 3 }
+                    PRoundAction(label: "Skip", systemImage: PRoundAction.skip, fill: .white.opacity(0.18), ink: .white) { stage = 3; saveProgress() }
                 }
             }
         }
@@ -571,14 +581,23 @@ struct CloseDayView: View {
         let today = BodyDate.today
         var days = root["days"] as? [String: [String: Any]] ?? [:]
         var day = days[today] ?? ["blocks": [[String: Any]]()]
-        day["triangle"] = traits.sorted()
-        if !triangleOnly {
-            day["rating"] = rating
-            day["reflection"] = reflection.trimmingCharacters(in: .whitespacesAndNewlines)
-            day["closedAt"] = NativeTraining.now
-        }
+        if triangleOnly { day["triangle"] = traits.sorted() }
+        else { CloseDayProgress.finish(&day, rating: rating, reflection: reflection, traits: traits, now: NativeTraining.now) }
         days[today] = day
         root["days"] = days
+    }
+
+    /// Saves what's answered so far and the step you're on, so closing early loses nothing.
+    private func saveProgress() {
+        guard !triangleOnly else { return }
+        let today = BodyDate.today
+        log.update { root in
+            var days = root["days"] as? [String: [String: Any]] ?? [:]
+            var day = days[today] ?? ["blocks": [[String: Any]]()]
+            CloseDayProgress.save(&day, rating: rating, reflection: reflection, traits: traits, step: stage)
+            days[today] = day
+            root["days"] = days
+        }
     }
 
     private func save() {

@@ -250,7 +250,8 @@ extension PStepper {
 /// A 1–5 chip row with end labels.
 struct PChips: View {
     let label: String
-    @Binding var value: Int
+    /// Nil until a chip is picked: a scale starts empty unless it has a value.
+    @Binding var value: Int?
     var range: ClosedRange<Int> = 1...5
     var low = ""
     var high = ""
@@ -258,6 +259,19 @@ struct PChips: View {
     var selectedInk: Color = .white
     var fill: Color = Palette.bone
     var ink: Color = Palette.ink
+
+    init(label: String, value: Binding<Int?>, range: ClosedRange<Int> = 1...5, low: String = "", high: String = "",
+         selectedFill: Color = Palette.ink, selectedInk: Color = .white, fill: Color = Palette.bone, ink: Color = Palette.ink) {
+        self.label = label; _value = value; self.range = range; self.low = low; self.high = high
+        self.selectedFill = selectedFill; self.selectedInk = selectedInk; self.fill = fill; self.ink = ink
+    }
+
+    /// For a scale that always has a value.
+    init(label: String, value: Binding<Int>, range: ClosedRange<Int> = 1...5, low: String = "", high: String = "",
+         selectedFill: Color = Palette.ink, selectedInk: Color = .white, fill: Color = Palette.bone, ink: Color = Palette.ink) {
+        self.init(label: label, value: Binding<Int?>(get: { value.wrappedValue }, set: { if let new = $0 { value.wrappedValue = new } }),
+                  range: range, low: low, high: high, selectedFill: selectedFill, selectedInk: selectedInk, fill: fill, ink: ink)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -454,7 +468,24 @@ struct PPillarTiles: View {
 extension Palette {
     /// A task's fill: its pillar color, warm gray for a to-do.
     static func task(_ name: String?) -> Color { name == "todo" || name == nil ? muted : pillar(name) }
-    static func taskInk(_ name: String?) -> Color { name == "soul" ? ink : .white }
+    static func taskInk(_ name: String?) -> Color { text(on: task(name)) }
+
+    /// Text on a colored fill: black on light fills (amber, sky), where white reads below 3:1;
+    /// white on the rest.
+    static func text(on fill: Color) -> Color {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard UIColor(fill).getRed(&r, green: &g, blue: &b, alpha: &a) else { return .white }
+        func linear(_ c: CGFloat) -> CGFloat { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        return 1.05 / (luminance + 0.05) < 3 ? ink : .white
+    }
+
+    /// A ticked task: a quiet fill with full-strength gray text and a tick, never faded.
+    static let doneFill = Color(red: 236 / 255, green: 232 / 255, blue: 225 / 255)
+    static let doneInk = Color(hex: "#5E5952")
+    /// The same on the dark planner.
+    static let doneFillDark = Color(hex: "#3A3A3F")
+    static let doneInkDark = Color(hex: "#C9C3BA")
 }
 
 /// Length is set only with these boxes: 15 min to 2 h, three across.

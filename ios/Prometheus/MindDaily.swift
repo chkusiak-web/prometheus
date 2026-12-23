@@ -180,7 +180,7 @@ struct MindQuoteCard: View {
     }
 }
 
-/// Word / idea / fact of the day: sky card in the quote label's blue, white headline, ink text.
+/// Word / idea / fact of the day: sky card in the quote label's blue, black text (white reads poorly on sky).
 struct MindDailyCard: View {
     let entry: MindDaily.Entry
 
@@ -195,7 +195,6 @@ struct MindDailyCard: View {
                 .font(.prometheusLabel).kerning(1.2)
             if !entry.title.isEmpty {
                 Text(entry.title).font(Archivo.font(TypeScale.body, weight: 700, width: 92, relativeTo: .headline))
-                    .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(entry.body).font(Archivo.font(TypeScale.body, weight: 700, width: 92, relativeTo: .headline))
@@ -204,7 +203,7 @@ struct MindDailyCard: View {
                 Text(entry.detail).font(.prometheusCaptionBold).opacity(0.7)
             }
         }
-        .foregroundStyle(Palette.ink)
+        .foregroundStyle(Palette.text(on: Palette.sky))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Spacing.card)
         .background(Palette.sky, in: RoundedRectangle(cornerRadius: 18))

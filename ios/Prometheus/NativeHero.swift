@@ -223,8 +223,9 @@ struct NativeHeroView: View {
                     color.frame(height: geometry.size.height * value)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
+                // Black once a light fill (Soul's amber) reaches the name; white on the dark tile.
                 Text(name.uppercased()).font(.prometheusHeading)
-                    .foregroundStyle(.white).padding(12)
+                    .foregroundStyle(value >= 0.3 ? Palette.text(on: color) : .white).padding(12)
                     .shadow(color: .black.opacity(value < 0.35 ? 0 : 0.12), radius: 1, y: 1)
             }
             .overlay(alignment: .topTrailing) {
@@ -347,7 +348,7 @@ private struct GoalEditor: View {
                 ForEach(["mind", "body", "soul"], id: \.self) { option in
                     Button { pillar = option } label: {
                         Text(option.capitalized).font(.prometheusSmallBold)
-                            .foregroundStyle(pillar == option ? (option == "soul" ? Palette.ink : .white) : Palette.ink)
+                            .foregroundStyle(pillar == option ? Palette.taskInk(option) : Palette.ink)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(pillar == option ? Palette.pillar(option) : Palette.bone, in: RoundedRectangle(cornerRadius: 10))
                     }.buttonStyle(.plain).accessibilityAddTraits(pillar == option ? .isSelected : [])

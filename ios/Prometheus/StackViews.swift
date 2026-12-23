@@ -231,8 +231,8 @@ private struct HoldRecognizer: UIGestureRecognizerRepresentable {
 
 // MARK: The task sheet
 
-/// Write your own task. The choices come up one at a time: name and pillar, then the pillar's
-/// areas, then length, then the button. Every task goes to the stack; a time comes later.
+/// Write your own task: a name and a pillar are enough to add it. Area and length come up with the
+/// pillar; area is optional and length starts at 30 minutes. Every task goes to the stack; a time comes later.
 struct TaskSheet: View {
     @Environment(\.dismiss) private var dismiss
     let log: NativeLog
@@ -241,7 +241,7 @@ struct TaskSheet: View {
     @State private var name = ""
     @State private var pillar: String?
     @State private var sub: String?
-    @State private var minutes: Int?
+    @State private var minutes: Int? = TaskDraft.defaultMinutes
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var kind: String? { quest == nil ? pillar : "soul" }
@@ -269,7 +269,7 @@ struct TaskSheet: View {
                 }
                 .transition(.opacity)
             }
-            if kind == "todo" || sub != nil {
+            if kind != nil {
                 VStack(alignment: .leading, spacing: 8) {
                     PSectionLabel(text: "Length")
                     PTimeBoxes(length: $minutes)
@@ -277,17 +277,16 @@ struct TaskSheet: View {
                 .transition(.opacity)
             }
         } footer: {
-            if minutes != nil {
-                PPrimaryButton(title: quest == nil ? "Add to stack" : "Set quest", enabled: !trimmed.isEmpty, action: save)
+            if kind != nil {
+                PPrimaryButton(title: quest == nil ? "Add to stack" : "Set quest", enabled: TaskDraft.ready(name: name, pillar: kind), action: save)
                     .transition(.opacity)
             }
         }
         .environment(\.colorScheme, .light)
         .ignoresSafeArea(.keyboard)
-        .animation(.smooth(duration: 0.2), value: sub)
-        .animation(.smooth(duration: 0.2), value: minutes)
+        .animation(.smooth(duration: 0.2), value: kind)
         .onChange(of: pillar) { _, _ in
-            sub = nil; minutes = nil
+            sub = nil
             hideKeyboard()
         }
         .onChange(of: sub) { _, now in if now != nil { hideKeyboard() } }
@@ -301,7 +300,8 @@ struct TaskSheet: View {
 
     private func chip(_ item: String, pillar: String) -> some View {
         let on = sub == item
-        return Button { sub = item } label: {
+        // Optional: tap again to clear.
+        return Button { sub = on ? nil : item } label: {
             Text(item).font(.paper13()).lineLimit(1)
                 .padding(.horizontal, 11).frame(minHeight: 34)
                 .foregroundStyle(on ? Palette.taskInk(pillar) : Palette.ink)
@@ -313,7 +313,8 @@ struct TaskSheet: View {
     }
 
     private func save() {
-        guard !trimmed.isEmpty, let kind, let minutes else { return }
+        guard TaskDraft.ready(name: name, pillar: kind), let kind else { return }
+        let minutes = minutes ?? TaskDraft.defaultMinutes
         if let quest {
             quest(trimmed, sub ?? "Courage", minutes)
             dismiss()
