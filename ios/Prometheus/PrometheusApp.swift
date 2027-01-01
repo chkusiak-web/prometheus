@@ -50,10 +50,9 @@ enum Palette {
 private struct PrometheusRootView: View {
     @State private var log = NativeLog()
     @State private var selection: PrometheusTab = .today
-    @State private var bodyTool: BodyTool?
     @State private var hidesTabs = false
     /// The tabs already in the black journal look.
-    private var isBlack: Bool { selection == .today || selection == .mind }
+    private var isBlack: Bool { [.today, .mind, .body].contains(selection) }
     /// The app day rolls at 4 AM. Rebuild the screens when it does, even if the app stays open.
     @State private var appDay = BodyDate.today
     @Environment(\.scenePhase) private var scenePhase
@@ -73,13 +72,14 @@ private struct PrometheusRootView: View {
                     NativeTodayView(log: log, hidesTabs: $hidesTabs)
                 } else if selection == .mind {
                     NativeMindView(log: log, hidesTabs: $hidesTabs)
+                } else if selection == .body {
+                    NativeBodyView(log: log, hidesTabs: $hidesTabs)
                 } else {
                     // Screens never scroll: each tab fits the space above the tab bar, and its one big
                     // element (figure, wheel, sky, flame) takes whatever height is left. Panels may scroll.
                     VStack(alignment: .leading, spacing: Spacing.block) {
                             switch selection {
-                            case .today, .mind: EmptyView()
-                            case .body: bodyScreen
+                            case .today, .mind, .body: EmptyView()
                             case .soul: NativeSoulView(log: log)
                             case .hero: NativeHeroView(log: log)
                             }
@@ -107,221 +107,16 @@ private struct PrometheusRootView: View {
             .onReceive(clock) { _ in checkRollover() }
             .task { Reminders.followBedtime(log) }
             #if DEBUG
-            // Simulator checks: launch with -openFood to land on the food screen.
+            // Simulator checks: launch with -mind or -body to land on that tab.
             .task { if UserDefaults.standard.string(forKey: "mind") != nil { selection = .mind } }
-            .task { if CommandLine.arguments.contains("-openFood") { selection = .body; eating = true } }
+            .task { if UserDefaults.standard.string(forKey: "body") != nil { selection = .body } }
             #endif
-            .popupSheet(item: $bodyTool) { BodyToolView(log: log, tool: $0) }
             .alert("Could not save or load data", isPresented: Binding(get: { log.error != nil }, set: { if !$0 { log.error = nil } })) {
                 Button("OK") { log.error = nil }
             } message: { Text(log.error ?? "") }
         }
         .font(.prometheusBody)
     }
-
-    @State private var back = false
-
-    private var days: [String: [String: Any]] { log.dayMap }
-    private var bodyScreen: some View {
-        let today = BodyDate.today
-        let training = NativeTraining.dates(in: log.root, today: today)
-        let workouts = log.workouts.compactMap { log.decode($0, as: NativeRun.self) }
-        let lifted = workouts.contains { $0.day == today && $0.endedAt != nil && $0.bodySession != nil }
-        var highlights: [String: Color] = [:]
-        for workout in workouts where workout.endedAt != nil && (workout.day == today || workout.day == BodyDate.add(today, days: -1)) {
-            for exercise in workout.ex where exercise.sets.contains(where: \.done) {
-                if let muscle = NativeTraining.muscles[exercise.name]?.first { highlights[muscle] = Color(hex: "#A8201A") }
-            }
-        }
-        if !lifted, let index = training.firstIndex(of: today), case .lift(_, let lifts) = NativeTraining.session(index) {
-            for lift in lifts {
-                if let muscle = NativeTraining.muscles[lift.name]?.first { highlights[muscle] = Palette.ember }
-            }
-        }
-        return Group {
-            Text("BODY").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
-            statsStrip
-            // The figure gets the height; the Front/Back switch and the legend sit in its top corners.
-            MuscleFigure(back: back, highlights: highlights)
-                .frame(minHeight: 200, maxHeight: .infinity)
-                .layoutPriority(-1)
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel(back ? "Back muscle illustration" : "Front muscle illustration")
-                .overlay(alignment: .topLeading) {
-                    HStack(spacing: 0) {
-                        ForEach([false, true], id: \.self) { side in
-                            Button(side ? "Back" : "Front") { back = side }
-                                .font(.prometheusCaptionBold)
-                                .foregroundStyle(back == side ? .white : Palette.muted)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(back == side ? Palette.ink : .clear, in: Capsule())
-                                .accessibilityAddTraits(back == side ? .isSelected : [])
-                        }
-                    }
-                    .buttonStyle(.plain).padding(3).background(Palette.stone.opacity(0.6), in: Capsule())
-                    .frame(minHeight: 44)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge) // it overlays the figure, so it can't grow without limit
-                }
-                .overlay(alignment: .topTrailing) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        legend("Today’s plan", symbol: "circle.fill", color: Palette.ember)
-                        legend("Sore", symbol: "circle.fill", color: Color(hex: "#A8201A"))
-                        legend("Ready", symbol: "circle", color: Palette.muted)
-                    }.font(.prometheusLabel).padding(.top, 8)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                }
-            PPrimaryButton(title: "+ Log") { logging = true }
-        }
-        .popupSheet(isPresented: $logging, onDismiss: runPendingLog) { logSheet }
-        .navigationDestination(isPresented: $workingOut) { NativeWorkoutView(log: log) }
-        .navigationDestination(isPresented: $eating) { NativeFoodView(log: log) }
-    }
-
-    // MARK: Body stats and log sheet
-
-    @State private var logging = false
-    @State private var pendingLog: (() -> Void)?
-    @State private var workingOut = false
-    @State private var eating = false
-
-    private var statsStrip: some View {
-        let weights = log.root["weights"] as? [String: Double] ?? [:]
-        let keys = weights.keys.sorted()
-        let latestKey = keys.last
-        let latest = latestKey.flatMap { weights[$0] }
-        let earlier = latestKey.flatMap { last in keys.last { $0 <= BodyDate.add(last, days: -7) } }.flatMap { weights[$0] }
-        let change = latest.flatMap { now in earlier.map { now - $0 } }
-        let today = BodyDate.today
-        let sleeps = (0..<7).compactMap { sleepMinutes(days[BodyDate.add(today, days: -$0)]?["sleep"] as? [String: Int]) }
-        let tonight = sleepMinutes(days[today]?["sleep"] as? [String: Int])
-        let average = sleeps.isEmpty ? nil : sleeps.reduce(0, +) / sleeps.count
-        let weekly = log.liftDays(in: BodyDate.week(today))
-        let lastWeek = log.liftDays(in: BodyDate.week(BodyDate.add(today, days: -7)))
-        let amber = Color(hex: "#C98A00"), green = Color(hex: "#13A06F")
-        return HStack(spacing: 0) {
-            Button { bodyTool = .weight } label: {
-                PStat(value: latest.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "–", label: "Weight",
-                      delta: change.map { ($0 <= 0 ? "↓" : "↑") + abs($0).formatted(.number.precision(.fractionLength(1))) + " lb" } ?? " ",
-                      deltaColor: amber, size: 30, alignment: .center).frame(maxWidth: .infinity)
-            }.buttonStyle(.plain)
-            Rectangle().fill(Palette.stone).frame(width: 1, height: 46)
-            Button { bodyTool = .sleep } label: {
-                PStat(value: (tonight ?? sleeps.first).map(clock) ?? "–", label: "Sleep",
-                      delta: average.map { "avg " + clock($0) } ?? " ", deltaColor: amber, size: 30, alignment: .center)
-                    .frame(maxWidth: .infinity)
-            }.buttonStyle(.plain)
-            Rectangle().fill(Palette.stone).frame(width: 1, height: 46)
-            PStat(value: "\(weekly)/\(log.liftingTarget)", label: "Lifts",
-                  delta: weekly == lastWeek ? "this week" : (weekly > lastWeek ? "↑" : "↓") + "\(abs(weekly - lastWeek)) vs last",
-                  deltaColor: weekly >= lastWeek ? green : Palette.ember, size: 30, alignment: .center)
-                .frame(maxWidth: .infinity)
-        }
-        .padding(.vertical, 14)
-        .background(Palette.paper, in: RoundedRectangle(cornerRadius: 18))
-    }
-
-    private var logSheet: some View {
-        let today = BodyDate.today
-        let water = days[today]?["water"] as? Int ?? 0
-        let left = log.foodTarget - log.caloriesToday
-        let weights = log.root["weights"] as? [String: Double] ?? [:]
-        let weight = weights[today] ?? weights.keys.sorted().last.flatMap { weights[$0] }
-        let sleepDay = (0..<7).map { BodyDate.add(today, days: -$0) }.first { days[$0]?["sleep"] != nil }
-        let sleep = sleepDay.flatMap { sleepMinutes(days[$0]?["sleep"] as? [String: Int]) }
-        let training = NativeTraining.dates(in: log.root, today: today)
-        let session = training.firstIndex(of: today).flatMap(NativeTraining.session)
-        let lifted = log.workouts.compactMap { log.decode($0, as: NativeRun.self) }
-            .contains { $0.day == today && $0.endedAt != nil && $0.bodySession != nil }
-        let subtitle = lifted ? "\(session?.name ?? "Today’s lift") done · pick a routine"
-            : (session?.name ?? "Pick a routine") + " · up next"
-        let steps = (log.root["steps"] as? [String: Double])?[today]
-        return PSheet(kicker: "", title: "Log") {
-            Button { closeLog { workingOut = true } } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("START WORKOUT").font(.prometheusTitle).lineLimit(1).minimumScaleFactor(0.6)
-                    Text(subtitle).font(.prometheusSmall)
-                }
-                .foregroundStyle(.white).padding(18)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.ember, in: RoundedRectangle(cornerRadius: 18))
-            }.buttonStyle(.plain)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
-                Button { closeLog { eating = true } } label: {
-                    logTile("Food", value: "\(abs(left))", unit: "kcal \(left < 0 ? "over" : "left")", fill: Color(hex: "#4E9F6E"))
-                }.buttonStyle(.plain)
-                Button {
-                    log.updateDay(today) { day in day["water"] = (day["water"] as? Int ?? 0) + 1 }
-                } label: {
-                    logTile("Water · tap +1", value: "\(water)/8", unit: "glasses", fill: Color(hex: "#3B5BDB"))
-                }
-                .buttonStyle(.plain)
-                .sensoryFeedback(.increase, trigger: water)
-                .contextMenu {
-                    Button("Remove a glass", systemImage: "minus") {
-                        log.updateDay(today) { day in day["water"] = max(0, (day["water"] as? Int ?? 0) - 1) }
-                    }
-                }
-                .accessibilityHint("Adds a glass. Hold to remove one.")
-                Button { closeLog { bodyTool = .weight } } label: {
-                    logTile("Weight", value: weight.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "–",
-                            unit: weights[today] == nil ? "tap to weigh in" : "lb today", fill: Color(hex: "#F2B33D"), ink: Palette.ink)
-                }.buttonStyle(.plain)
-                Button { closeLog { bodyTool = .sleep } } label: {
-                    logTile("Sleep", value: sleep.map { "\($0 / 60)H \($0 % 60)M" } ?? "–",
-                            unit: sleepDay == nil ? "tap to log" : sleepDay == today ? "last night" : TodayFormat.headDate(sleepDay ?? today), fill: Color(hex: "#1B2A78"))
-                }.buttonStyle(.plain)
-            }
-            Button { closeLog { bodyTool = .steps } } label: {
-                HStack {
-                    Text("STEPS").font(.prometheusLabel).tracking(0.9)
-                    Spacer()
-                    Text(steps.map { Int($0).formatted() } ?? "Log steps").font(.prometheusStat(20)).monospacedDigit()
-                }
-                .foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 52)
-                .background(Palette.charcoal, in: RoundedRectangle(cornerRadius: 14))
-            }.buttonStyle(.plain)
-        }
-    }
-
-    private func logTile(_ title: String, value: String, unit: String, fill: Color, ink: Color = .white) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title.uppercased()).font(.prometheusLabel).tracking(0.9).foregroundStyle(.white)
-                .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .background(Palette.ink)
-            Spacer(minLength: 8)
-            Text(value).font(Archivo.display(40))
-                .lineLimit(1).minimumScaleFactor(0.5).monospacedDigit()
-                .contentTransition(.numericText()).padding(.horizontal, 14)
-            Text(unit).font(.prometheusSmall).padding(.horizontal, 14).padding(.bottom, 12)
-        }
-        .foregroundStyle(ink)
-        .frame(maxWidth: .infinity, minHeight: 132, alignment: .leading)
-        .background(fill)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .accessibilityElement(children: .combine)
-    }
-
-    private func closeLog(_ then: @escaping () -> Void) {
-        pendingLog = then
-        logging = false
-    }
-
-    private func runPendingLog() {
-        pendingLog?()
-        pendingLog = nil
-    }
-
-    private func sleepMinutes(_ sleep: [String: Int]?) -> Int? {
-        guard let bed = sleep?["bed"], let wake = sleep?["wake"] else { return nil }
-        return (wake - bed + 1440) % 1440
-    }
-
-    private func clock(_ minutes: Int) -> String { "\(minutes / 60):" + String(format: "%02d", minutes % 60) }
-
-    private func legend(_ title: String, symbol: String, color: Color) -> some View {
-        Label { Text(title).foregroundStyle(Palette.ink) } icon: { Image(systemName: symbol).foregroundStyle(color) }
-    }
-
 
     /// Shapes only: the tab you're on is filled.
     private var tabBar: some View {
@@ -454,24 +249,6 @@ struct PrometheusPill: ButtonStyle {
             .background(fill.opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
     }
 }
-
-struct MuscleFigure: View {
-    let back: Bool
-    let highlights: [String: Color]
-
-    var body: some View {
-        let base = back ? "MuscleBack" : "MuscleFront"
-        Image(base).resizable()
-            .overlay {
-                ForEach(highlights.keys.sorted(), id: \.self) { muscle in
-                    Image("\(base)-\(muscle)").renderingMode(.template).resizable()
-                        .foregroundStyle(highlights[muscle] ?? .clear)
-                }
-            }
-            .aspectRatio(495.0 / 1050, contentMode: .fit)
-    }
-}
-
 
 struct PrometheusTile: ButtonStyle {
     var selected = false

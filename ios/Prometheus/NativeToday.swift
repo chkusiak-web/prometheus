@@ -136,7 +136,10 @@ struct NativeTodayView: View {
         #endif
         .popupSheet(isPresented: $review) { BodyToolView(log: log, tool: .review) }
         .fullScreenCover(item: $workout) { intent in
-            NavigationStack { NativeWorkoutView(log: log, intent: intent) }
+            NativeWorkoutView(log: log, intent: intent, startsNow: true) { message in
+                workout = nil
+                toast = message
+            }
         }
         .overlay { if wonMoment { wonOverlay } }
         .sensoryFeedback(.success, trigger: completions)
