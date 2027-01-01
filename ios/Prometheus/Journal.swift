@@ -256,7 +256,9 @@ struct JournalPageTitle: View {
             Text(roomy: text.uppercased(), gap: 4).font(.journal42).foregroundStyle(Journal.text)
                 .lineLimit(1).minimumScaleFactor(0.7).accessibilityLabel(text).accessibilityAddTraits(.isHeader)
                 .id(text)
-                .transition(.asymmetric(insertion: .offset(y: 14).combined(with: .opacity), removal: .offset(y: -14).combined(with: .opacity)))
+                // The old title is gone before the new one shows.
+                .transition(.asymmetric(insertion: .offset(y: 14).combined(with: .opacity).animation(.deck.delay(0.09)),
+                                        removal: .opacity.animation(.easeOut(duration: 0.09))))
         }
     }
 }

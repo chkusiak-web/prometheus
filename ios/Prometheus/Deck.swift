@@ -112,7 +112,7 @@ private struct DeckScreen: ViewModifier, Animatable {
                 if progress > 0 { deck = DeckMotion(progress: progress, entering: entering, under: under, growing: growing) }
             }
             .compositingGroup()
-            .opacity(progress > 0 && under ? 1 - left * left : 1)
+            .animation(nil) { $0.opacity(progress > 0 && under ? 1 - left * left : 1) }
             .allowsHitTesting(entering || progress == 0)
     }
 }
@@ -128,11 +128,11 @@ private struct DeckItem: ViewModifier {
         let grows = deck.growing && index == 0
         let back = deck.under && !deck.growing
         let y: CGFloat = grows ? 0 : back ? 34 * left : 760 * left
-        content
-            .clipShape(DeckWindow(height: Deck.frontHeight, left: grows && !deck.under ? left : 0))
-            .opacity(grows && !deck.under ? min(1, (1 - left) * 2.5) : 1)
-            .scaleEffect(back ? 1 - 0.12 * left : 1)
-            .offset(y: y)
+        let window = DeckWindow(height: Deck.frontHeight, left: grows && !deck.under ? left : 0)
+        let fade: Double = grows && !deck.under ? min(1, (1 - left) * 2.5) : 1
+        let scale: CGFloat = back ? 1 - 0.12 * left : 1
+        // The move is worked out frame by frame: animating these again would drag them behind it.
+        content.animation(nil) { $0.clipShape(window).opacity(fade).scaleEffect(scale).offset(y: y) }
     }
 }
 
@@ -142,7 +142,7 @@ private struct DeckScene: ViewModifier {
 
     func body(content: Content) -> some View {
         let left = deck.progress == 0 ? 0 : Deck.left(deck.progress, entering: deck.entering)
-        content.scaleEffect(1 - 0.06 * left).opacity(1 - left)
+        content.animation(nil) { $0.scaleEffect(1 - 0.06 * left).opacity(1 - left) }
     }
 }
 
@@ -179,22 +179,29 @@ private struct DeckFront: ViewModifier, Animatable {
         let origin = entering && side == nil ? strip.flatMap { Deck.strips[$0.id] } : nil
         let sign: CGFloat = side == .left ? -1 : 1
         let rises = entering && side == nil && origin == nil
-        content
-            .overlay(alignment: .top) {
-                if let strip, origin != nil, left > 0 { face(strip).opacity(left) }
-            }
-            .clipShape(DeckWindow(height: JournalStrip.height, left: origin == nil ? 0 : left))
-            .visualEffect { view, space in
-                view.offset(y: origin.map { ($0.minY - space.frame(in: .global).minY) * left } ?? 0)
-            }
-            .rotationEffect(.degrees(side == nil ? 0 : 12 * sign * left))
-            .offset(x: side == nil ? 0 : 460 * sign * left, y: side != nil ? -30 * left : rises ? 46 * left : 0)
-            .opacity(rises || (!entering && side == nil) ? 1 - left : 1)
-            .allowsHitTesting(entering || progress == 0)
+        let window = DeckWindow(height: JournalStrip.height, left: origin == nil ? 0 : left)
+        let turn = Angle.degrees(side == nil ? 0 : 12 * sign * left)
+        let x: CGFloat = side == nil ? 0 : 460 * sign * left
+        let y: CGFloat = side != nil ? -30 * left : rises ? 46 * left : 0
+        let fade: Double = rises || (!entering && side == nil) ? 1 - left : 1
+        let shown: Double? = strip != nil && origin != nil && left > 0 ? left : nil
+        content.animation(nil) { content in
+            content
+                .overlay(alignment: .top) { if let strip, let shown { face(strip, shown) } }
+                .clipShape(window)
+                .visualEffect { view, space in
+                    view.offset(y: origin.map { ($0.minY - space.frame(in: .global).minY) * left } ?? 0)
+                }
+                .rotationEffect(turn)
+                .offset(x: x, y: y)
+                .opacity(fade)
+        }
+        .allowsHitTesting(entering || progress == 0)
     }
 
-    /// The strip's own look, fading off the card as it opens.
-    private func face(_ strip: Deck.Face) -> some View {
+    /// The strip's own look, fading off the card as it opens: first its words, then its cream, so two
+    /// names never show at once.
+    private func face(_ strip: Deck.Face, _ left: Double) -> some View {
         HStack(spacing: 12) {
             Text(roomy: strip.name).font(.journal28()).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
@@ -202,8 +209,9 @@ private struct DeckFront: ViewModifier, Animatable {
         }
         .foregroundStyle(Journal.ink)
         .padding(.horizontal, 20).frame(height: JournalStrip.height)
+        .opacity(max(0, left * 2 - 1))
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Journal.bone)
+        .background(Journal.bone.opacity(min(1, left * 2)))
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -220,11 +228,11 @@ private struct DeckPage: ViewModifier, Animatable {
     func body(content: Content) -> some View {
         let left = progress == 0 ? 0 : Deck.left(progress, entering: entering)
         let over = layer == Deck.topLayer
+        let scale: CGFloat = over ? 1 : 1 - 0.06 * left
+        let y: CGFloat = over ? 900 * left : 0
+        let fade: Double = over ? 1 : 1 - 0.65 * left
         content
-            .clipShape(DeckEdge(rounded: over && left > 0))
-            .scaleEffect(over ? 1 : 1 - 0.06 * left)
-            .offset(y: over ? 900 * left : 0)
-            .opacity(over ? 1 : 1 - 0.65 * left)
+            .animation(nil) { $0.clipShape(DeckEdge(rounded: over && left > 0)).scaleEffect(scale).offset(y: y).opacity(fade) }
             .allowsHitTesting(entering || progress == 0)
     }
 }
@@ -244,9 +252,9 @@ private struct TabSlide: ViewModifier, Animatable {
     var animatableData: Double { get { progress } set { progress = newValue } }
 
     func body(content: Content) -> some View {
+        let x: CGFloat = (Deck.tabForward == entering ? 48 : -48) * progress
         content
-            .offset(x: (Deck.tabForward == entering ? 48 : -48) * progress)
-            .opacity(1 - progress)
+            .animation(nil) { $0.offset(x: x).opacity(1 - progress) }
             .allowsHitTesting(entering || progress == 0)
     }
 }

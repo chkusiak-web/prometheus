@@ -35,7 +35,13 @@ struct TaskEditor: View {
         JournalStack(strips: typing ? [] : strips) {
             JournalCard(fill: Journal.pillar(edit.draft.pillar)) {
                 VStack(alignment: .leading, spacing: 0) {
-                    JournalField(text: $edit.draft.name, prompt: "New task", typing: $typing)
+                    HStack(alignment: .top, spacing: 12) {
+                        JournalField(text: $edit.draft.name, prompt: "New task", typing: $typing)
+                        // Today's card has its time here: the same room keeps the name's lines where they were.
+                        if !edit.isNew, !edit.fromPlanner {
+                            Text(Journal.clock(edit.original.start)).font(.journal15(700)).lineLimit(1).hidden()
+                        }
+                    }
                     tagPicker
                     numbers.padding(.top, 8)
                     TimeBar(start: $edit.draft.start, length: $edit.draft.length, range: edit.range, busy: edit.busy, locked: edit.isFixed)
