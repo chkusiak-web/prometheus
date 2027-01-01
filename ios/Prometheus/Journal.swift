@@ -234,6 +234,14 @@ struct JournalPageTitle: View {
 
 // MARK: Cards
 
+/// A card's rounded shape and its shadow. Kept behind the content, so the letters cast none.
+private struct JournalCardShape: View {
+    let fill: Color
+    var body: some View {
+        RoundedRectangle(cornerRadius: 24).fill(fill).shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+    }
+}
+
 /// The coloured card at the front of a stack.
 struct JournalCard<Content: View>: View {
     let fill: Color
@@ -245,8 +253,7 @@ struct JournalCard<Content: View>: View {
             .foregroundStyle(Journal.ink)
             .padding([.horizontal, .top], 20).padding(.bottom, bottom)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(fill, in: RoundedRectangle(cornerRadius: 24))
-            .shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+            .background(JournalCardShape(fill: fill))
     }
 }
 
@@ -275,8 +282,7 @@ struct JournalStripView: View {
             .foregroundStyle(Journal.ink)
             .padding(.horizontal, 20).frame(height: JournalStrip.height)
             .padding(.top, JournalStrip.tuck)
-            .background(Journal.bone, in: RoundedRectangle(cornerRadius: 24))
-            .shadow(color: .black.opacity(0.28), radius: 7, y: 4)
+            .background(JournalCardShape(fill: Journal.bone))
             .contentShape(RoundedRectangle(cornerRadius: 24))
         }
         .buttonStyle(.plain)

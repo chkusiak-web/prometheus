@@ -152,7 +152,7 @@ struct DayPlanner: View {
                         if let moving, moving.kind == .tile, moving.over {
                             face(name: moving.name, start: moving.start, length: moving.length, fill: .white, shared: 1, time: Journal.clock(moving.start))
                                 .frame(width: width - 24, height: CGFloat(moving.length) * Self.scale - 2)
-                                .shadow(color: .black.opacity(0.5), radius: 9, y: 6)
+                                .compositingGroup().shadow(color: .black.opacity(0.5), radius: 9, y: 6)
                                 .offset(x: Self.left + 24, y: y(moving.start)).zIndex(5).allowsHitTesting(false)
                         }
                     }
@@ -248,7 +248,7 @@ struct DayPlanner: View {
                                      changed: { shift, point in drag(by: shift, to: point) },
                                      ended: { shift, _ in drop(cancelled: shift == nil) }))
                 .overlay(alignment: .bottom) { if length >= 30 { grip(item) } }
-                .shadow(color: .black.opacity(mine?.over == true ? 0.5 : 0), radius: 9, y: 6)
+                .compositingGroup().shadow(color: .black.opacity(mine?.over == true ? 0.5 : 0), radius: 9, y: 6)
                 .opacity(mine?.over == false ? 0.25 : 1)
                 .offset(x: Self.left + x, y: y(start))
                 .zIndex(mine != nil ? 5 : 1)
@@ -282,7 +282,7 @@ struct DayPlanner: View {
     private func grip(_ item: Item) -> some View {
         Capsule().fill(Journal.ink).frame(width: 24, height: 3)
             .frame(width: 80, height: 24).contentShape(Rectangle())
-            .offset(y: 5)
+            .offset(y: 7.5)
             .highPriorityGesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
@@ -437,7 +437,7 @@ struct DayPlanner: View {
             Text(moving.name).font(.journal15(700)).foregroundStyle(Journal.ink).lineLimit(3)
                 .padding(12).frame(width: 132, height: 96, alignment: .topLeading)
                 .background(.white, in: RoundedRectangle(cornerRadius: 18))
-                .shadow(color: .black.opacity(0.5), radius: 9, y: 6)
+                .compositingGroup().shadow(color: .black.opacity(0.5), radius: 9, y: 6)
                 .offset(x: finger.x - page.minX - 66, y: finger.y - page.minY - 48)
                 .allowsHitTesting(false).accessibilityHidden(true)
         }
