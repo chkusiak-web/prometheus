@@ -130,11 +130,13 @@ struct DayPlanner: View {
                         ForEach(Array(stride(from: (first + 59) / 60 * 60, to: last, by: 60)), id: \.self) { hour in
                             hourLine(hour).offset(y: y(hour))
                         }
-                        Text("Wind down").font(.journal15()).foregroundStyle(Journal.muted)
+                        // The words make way for a task that already runs this late.
+                        let windDown = max(limit, first)
+                        Text(PlanMath.fits(windDown, 30, in: blocks) ? "Wind down" : "").font(.journal15()).foregroundStyle(Journal.muted)
                             .padding(.horizontal, 14).padding(.vertical, 11)
-                            .frame(width: width, height: max(0, y(last) - y(max(limit, first))), alignment: .topLeading)
+                            .frame(width: width, height: max(0, y(last) - y(windDown)), alignment: .topLeading)
                             .background(Journal.fill, in: RoundedRectangle(cornerRadius: 10))
-                            .offset(x: Self.left, y: y(max(limit, first)))
+                            .offset(x: Self.left, y: y(windDown))
                         if let next {
                             Text("Tap a task to put it here").font(.journal15()).foregroundStyle(Journal.text).lineLimit(1)
                                 .padding(.horizontal, 12)
