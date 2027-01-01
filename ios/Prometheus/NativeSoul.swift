@@ -106,7 +106,7 @@ struct NativeSoulView: View {
         let trait = quest == nil ? doneTrait : quest?.trait
         return PillarCard(name: quest?.name ?? "You did it. \(doneTrait.map(TraitChart.short) ?? "Your soul") just grew.",
                           time: quest?.start.map { Journal.clock($0) } ?? "",
-                          label: trait ?? "Soul",
+                          label: trait.map(TraitChart.short) ?? "Soul",
                           color: quest != nil && trait == weakest ? Journal.pillar("body") : Journal.soul,
                           lines: 3) {
             JournalRound(label: quest.map { "Mark done: " + $0.name } ?? "Quest already done", icon: .symbol("checkmark"), size: 72,

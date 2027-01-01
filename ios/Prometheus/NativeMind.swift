@@ -271,7 +271,7 @@ struct PillarCard<Buttons: View>: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top, spacing: 12) {
                 Text(roomy: name).font(.journal28()).lineLimit(lines ?? 2, reservesSpace: lines != nil)
-                    .minimumScaleFactor(lines == nil ? 1 : 0.8).fixedSize(horizontal: false, vertical: true)
+                    .minimumScaleFactor(lines == nil ? 1 : 0.75).fixedSize(horizontal: false, vertical: lines == nil)
                 Spacer(minLength: 0)
                 if !time.isEmpty { Text(time).font(.journal15(700)).lineLimit(1).layoutPriority(1).padding(.top, 7) }
             }

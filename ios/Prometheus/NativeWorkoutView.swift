@@ -116,7 +116,7 @@ struct NativeWorkoutView: View {
         let muscle = NativeTraining.muscles[exercise.name]?.first
         return VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                CloseUp(muscle: muscle, tints: tints(run, current: index)).padding(.top, 80)
+                CloseUp(muscle: muscle, tints: tints(run, current: index)).padding(.top, 92)
                     .accessibilityHidden(true)
                 HStack(alignment: .top, spacing: 10) {
                     JournalTitle(text: exercise.name, lines: 2, color: Journal.text).padding(.top, 4)
