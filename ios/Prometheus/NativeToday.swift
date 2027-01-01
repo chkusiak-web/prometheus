@@ -76,7 +76,6 @@ enum TodayFormat {
 }
 
 struct NativeTodayView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let log: NativeLog
     /// The planner and the keyboard take the whole screen, so the tab bar steps aside.
     @Binding var hidesTabs: Bool
@@ -99,6 +98,8 @@ struct NativeTodayView: View {
     @State private var show: Int?
     @State private var review = false
     @State private var wonMoment = false
+    /// Add and the quest rise over the planner; Today waits under it.
+    @State private var pageOver = false
     @State private var completions = 0
     /// A workout opened from its card; finishing it ticks the task.
     @State private var workout: WorkoutIntent?
@@ -111,8 +112,12 @@ struct NativeTodayView: View {
     private var evening: Bool { NativeLog.appMinutes >= DayPlan.windDown(log.root) }
 
     var body: some View {
-        Group {
-            if screen == .planner { planner } else { page }
+        ZStack {
+            if screen == .planner {
+                planner.transition(.deckPage(1)).zIndex(1)
+            } else {
+                page.background(Journal.ink.ignoresSafeArea()).transition(.deckPage(0)).zIndex(pageOver ? 2 : 0)
+            }
         }
         .background(Journal.ink.ignoresSafeArea())
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -134,8 +139,8 @@ struct NativeTodayView: View {
             }
         }
         #endif
-        .fullScreenCover(isPresented: $review) { SundayReview(log: log) { toast = $0 } }
-        .fullScreenCover(item: $workout) { intent in
+        .deckCover(isPresented: $review) { SundayReview(log: log) { toast = $0 } }
+        .deckCover(item: $workout) { intent in
             NativeWorkoutView(log: log, intent: intent, startsNow: true) { message in
                 workout = nil
                 toast = message
@@ -156,12 +161,12 @@ struct NativeTodayView: View {
                 }
                 JournalRound(label: screen == .day ? "Add a task" : "Close", icon: .symbol("plus"), turned: screen != .day, action: plus)
             }
-            Group {
+            ZStack {
                 switch screen {
-                case .day: TimelineView(.everyMinute) { _ in deck }
-                case .editor: editor
-                case .close: CloseDay(log: log, step: $closeStep, typing: $typing) { planTomorrowToClose() }
-                case .quest: QuestPicker(log: log, day: tomorrow, own: $ownQuest, typing: $typing, pick: pickQuest)
+                case .day: TimelineView(.everyMinute) { _ in deck }.transition(.deckScreen)
+                case .editor: editor.transition(.deckScreen).zIndex(1)
+                case .close: CloseDay(log: log, step: $closeStep, typing: $typing) { planTomorrowToClose() }.transition(.deckScreen).zIndex(1)
+                case .quest: QuestPicker(log: log, day: tomorrow, own: $ownQuest, typing: $typing, pick: pickQuest).transition(.deckScreen).zIndex(1)
                 case .planner: EmptyView()
                 }
             }
@@ -180,9 +185,19 @@ struct NativeTodayView: View {
         }
     }
 
-    private func go(_ next: Screen) {
+    /// `growing`: the task's own card opens into Edit, or closes back into the stack.
+    private func go(_ next: Screen, growing: Bool = false) {
         typing = false
-        withAnimation(.smooth(duration: 0.3)) { screen = next }
+        raise(next, growing: growing)
+    }
+
+    private func raise(_ next: Screen, growing: Bool = false) {
+        Deck.screen(forward: next != .day, growing: growing)
+        if next == .planner || screen == .planner {
+            pageOver = [next, screen].contains(.editor) || [next, screen].contains(.quest)
+            Deck.topLayer = pageOver ? 0 : 1
+        }
+        withAnimation(.deck) { screen = next }
     }
 
     /// The plus on Today; the cross everywhere else.
@@ -191,7 +206,7 @@ struct NativeTodayView: View {
         case .day: add(to: today)
         case .editor: leaveEditor()
         case .quest:
-            if ownQuest { typing = false; withAnimation(.smooth(duration: 0.3)) { ownQuest = false } } else { go(.planner) }
+            if ownQuest { typing = false; Deck.turn(); withAnimation(.deck) { ownQuest = false } } else { go(.planner) }
         case .close, .planner: go(.day)
         }
     }
@@ -206,7 +221,7 @@ struct NativeTodayView: View {
     }
 
     private func say(_ text: String, undo: @escaping () -> Void = {}) {
-        withAnimation(.smooth(duration: 0.25)) { toast = JournalToast(text: text, undo: undo) }
+        withAnimation(.deck) { toast = JournalToast(text: text, undo: undo) }
     }
 
     // MARK: The day
@@ -222,7 +237,8 @@ struct NativeTodayView: View {
             guard let id = PlanMath.id(task) else { return nil }
             return JournalStrip(id: id, name: task["name"] as? String ?? "Task", value: Journal.clock(PlanMath.start(task)),
                                 hint: "Brings it to the front") {
-                withAnimation(.smooth(duration: 0.3)) { open = id }
+                Deck.turn()
+                withAnimation(.deck) { open = id }
             }
         }
         if today == BodyDate.reviewSunday(today), (log.root["bodyReviews"] as? [String: Any])?[today] == nil {
@@ -240,7 +256,7 @@ struct NativeTodayView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 0) {
                             ForEach(Array(strips.enumerated()), id: \.element.id) { index, strip in
-                                JournalStripView(strip: strip).zIndex(Double(strips.count - index))
+                                JournalStripView(strip: strip).deckItem(index + 1).zIndex(Double(strips.count - index)).transition(.deckStrip)
                             }
                         }
                         .padding(.top, JournalStrip.tuck + 4).padding(.bottom, 14)
@@ -249,10 +265,11 @@ struct NativeTodayView: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .padding(.horizontal, -16)
                     .padding(.top, height - JournalStrip.tuck - 4)
-                    Group {
-                        if let front { taskCard(front) } else { nothingLeft }
+                    ZStack {
+                        if let front { taskCard(front) } else { nothingLeft.transition(.deckFront()).zIndex(Deck.level) }
                     }
-                    .frame(height: height)
+                    .frame(height: height).deckItem(0)
+                    .onChange(of: height, initial: true) { _, tall in Deck.frontHeight = tall }
                 }
             }
         }
@@ -286,7 +303,7 @@ struct NativeTodayView: View {
                 .font(.journal15()).lineLimit(1).frame(height: 44)
             }
         }
-        .id(id).transition(reduceMotion ? .opacity : .cardUp)
+        .id(id).transition(.deckFront(Deck.Face(id, name, Journal.clock(PlanMath.start(task))))).zIndex(Deck.level)
     }
 
     /// Nothing open: all done, or nothing planned yet.
@@ -296,7 +313,10 @@ struct NativeTodayView: View {
             JournalTitle(text: blocks.isEmpty ? "Nothing planned" : "All done", color: Journal.bone)
             Spacer(minLength: 0)
             if let last, let id = PlanMath.id(last) {
-                Button { setDone(id, false) } label: {
+                Button {
+                    Deck.turn(entry: .from(.right))
+                    withAnimation(.deck) { setDone(id, false) }
+                } label: {
                     Text("Undo the last one").font(.journal15(700)).foregroundStyle(Journal.ink)
                         .padding(.horizontal, 20).frame(height: 52)
                         .background(.white, in: Capsule()).contentShape(Capsule())
@@ -351,12 +371,16 @@ struct NativeTodayView: View {
         // A workout isn't ticked by hand: it opens to log sets, and finishing it ticks the task.
         if needsLogging(task) { workout = WorkoutBlocks.intent(for: task); return }
         let won = log.dayStatus(today).won
-        withAnimation(.smooth(duration: 0.3)) {
+        Deck.turn(.fling(.right))
+        withAnimation(.deck) {
             open = nil
             setDone(id, true)
         }
         completions += 1
-        say("Done") { withAnimation(.smooth(duration: 0.3)) { setDone(id, false); open = id } }
+        say("Done") {
+            Deck.turn(entry: .from(.right))
+            withAnimation(.deck) { setDone(id, false); open = id }
+        }
         if !won, log.dayStatus(today).won {
             withAnimation(.spring(duration: 0.4)) { wonMoment = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
@@ -420,14 +444,13 @@ struct NativeTodayView: View {
                         busy: busy(day, 0) + (spans ? busy(tomorrow, 1440) : []), original: draft, draft: draft)
         confirmDelete = false
         toast = nil
-        withAnimation(.smooth(duration: 0.3)) { screen = .editor }
+        raise(.editor, growing: screen == .day && block != nil)
     }
 
     @ViewBuilder private var editor: some View {
         if let current = edit {
             TaskEditor(edit: Binding(get: { edit ?? current }, set: { edit = $0 }), typing: $typing,
                        spansDays: current.range.upperBound > PlanMath.lastMinute, strips: editStrips(current), save: save)
-                .transition(reduceMotion ? .opacity : .cardUp)
         }
     }
 
@@ -484,12 +507,13 @@ struct NativeTodayView: View {
             DayPlan.put(block, on: day, in: &root)
         }
         if current.fromPlanner { show = draft.start }
-        leave(current)
+        // Back where it was opened, the card closes into itself.
+        leave(current, growing: !current.isNew && !current.fromPlanner && day == current.day)
     }
 
-    private func leave(_ current: TaskEdit) {
+    private func leave(_ current: TaskEdit, growing: Bool = false) {
         open = nil
-        go(current.fromPlanner ? .planner : .day)
+        go(current.fromPlanner ? .planner : .day, growing: growing)
     }
 
     private func leaveEditor() {
@@ -501,7 +525,7 @@ struct NativeTodayView: View {
                 go(.editor)
             }
         }
-        go(current.fromPlanner ? .planner : .day)
+        go(current.fromPlanner ? .planner : .day, growing: !current.isNew && !current.fromPlanner)
     }
 
     // MARK: Planning

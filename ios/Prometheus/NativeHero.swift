@@ -57,7 +57,7 @@ struct NativeHeroView: View {
             }
             dashboard
         }
-        .fullScreenCover(isPresented: $settings) { SettingsPage(log: log) }
+        .deckCover(isPresented: $settings) { SettingsPage(log: log) }
         .popupSheet(item: $panel) { selected in
             Group {
                 switch selected {

@@ -4,7 +4,7 @@ import SwiftUI
 struct SettingsPage: View {
     private enum Screen { case list, food, backup }
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closePage) private var dismiss
     let log: NativeLog
     @State private var screen = Screen.list
     @State private var toast: JournalToast?
@@ -19,10 +19,12 @@ struct SettingsPage: View {
 
     var body: some View {
         JournalPage(screen == .list ? "Settings" : screen == .food ? "Food search" : "Backup", toast: $toast, close: close) {
-            switch screen {
-            case .list: list
-            case .food: FoodKeyPage(toast: $toast)
-            case .backup: BackupPage(toast: $toast, changed: log.reload)
+            ZStack(alignment: .top) {
+                switch screen {
+                case .list: list.transition(.deckPage(0))
+                case .food: FoodKeyPage(toast: $toast).page()
+                case .backup: BackupPage(toast: $toast, changed: log.reload).page()
+                }
             }
         }
         .onAppear {
@@ -47,7 +49,7 @@ struct SettingsPage: View {
 
     private func close() {
         guard screen != .list else { dismiss(); return }
-        withAnimation(.smooth(duration: 0.3)) { screen = .list }
+        withAnimation(.deck) { screen = .list }
     }
 
     private var list: some View {
@@ -94,7 +96,7 @@ struct SettingsPage: View {
     private func link(_ name: String, _ detail: String, _ to: Screen) -> some View {
         Button {
             toast = nil
-            withAnimation(.smooth(duration: 0.3)) { screen = to }
+            withAnimation(.deck) { screen = to }
         } label: {
             row(name, detail) { Image(systemName: "chevron.right").font(.system(size: 15, weight: .bold)) }.contentShape(Rectangle())
         }
@@ -106,7 +108,7 @@ struct SettingsPage: View {
         let open = tape == name
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Button { withAnimation(.smooth(duration: 0.25)) { tape = open ? nil : name } } label: {
+                Button { withAnimation(.deck) { tape = open ? nil : name } } label: {
                     HStack(spacing: 8) {
                         Text(roomy: name).font(.journal28())
                         Spacer(minLength: 0)
@@ -254,7 +256,7 @@ struct SmallPagePreview: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task { page = UserDefaults.standard.string(forKey: "small") }
-            .fullScreenCover(isPresented: Binding(get: { page != nil }, set: { if !$0 { page = nil } })) {
+            .deckCover(isPresented: Binding(get: { page != nil }, set: { if !$0 { page = nil } })) {
                 switch page {
                 case "weight": WeightGoal(log: log)
                 case "review": SundayReview(log: log) { _ in }

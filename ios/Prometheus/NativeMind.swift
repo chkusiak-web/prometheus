@@ -4,7 +4,6 @@ import SwiftUI
 // The check-in, the journal page and an area's tasks open in the same place.
 
 struct NativeMindView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let log: NativeLog
     /// The keyboard takes the bottom of the screen, so the tab bar steps aside.
     @Binding var hidesTabs: Bool
@@ -26,15 +25,16 @@ struct NativeMindView: View {
     var body: some View {
         VStack(spacing: 18) {
             JournalHeader(title, toast: $toast) {
-                if screen != .wheel { JournalRound(label: "Close", icon: .symbol("plus"), turned: true, action: close) }
+                if screen != .wheel { JournalRound(label: "Close", icon: .symbol("plus"), turned: true, action: close).transition(.scale(scale: 0.5).combined(with: .opacity)) }
             }
-            Group {
+            ZStack {
                 switch screen {
-                case .wheel: wheel
-                case .feeling: FeelingPicker(feeling: $feeling) { go(.word) }
-                case .word: WordPicker(feeling: $feeling, counts: wordCounts, save: saveFeeling)
-                case .journal: journal
-                case .area(let name): TaskPicks(log: log, name: name, pillar: "mind", items: tasks(in: name), say: say)
+                case .wheel: wheel.transition(.deckScreen)
+                case .feeling: FeelingPicker(feeling: $feeling) { go(.word) }.deckItem(0).transition(.deckScreen).zIndex(1)
+                case .word: WordPicker(feeling: $feeling, counts: wordCounts, save: saveFeeling).deckScene().transition(.deckScreen).zIndex(2)
+                case .journal: journal.deckItem(0).transition(.deckScreen).zIndex(1)
+                case .area(let name):
+                    TaskPicks(log: log, name: name, pillar: "mind", items: tasks(in: name), say: say).transition(.deckScreen).zIndex(1)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -76,7 +76,8 @@ struct NativeMindView: View {
 
     private func go(_ next: Screen) {
         writing = false
-        withAnimation(.smooth(duration: 0.3)) { screen = next }
+        Deck.screen(forward: next != .wheel && !(screen == .word && next == .feeling))
+        withAnimation(.deck) { screen = next }
     }
 
     private func close() {
@@ -95,7 +96,7 @@ struct NativeMindView: View {
     }
 
     private func say(_ text: String, undo: @escaping () -> Void) {
-        withAnimation(.smooth(duration: 0.25)) { toast = JournalToast(text: text, undo: undo) }
+        withAnimation(.deck) { toast = JournalToast(text: text, undo: undo) }
     }
 
     // MARK: The wheel
@@ -116,8 +117,8 @@ struct NativeMindView: View {
                 MindWheel(areas: areas) { name in toast = nil; go(.area(name)) }
                 JournalRound(label: "Write in journal", icon: .pencil, size: 72, fill: Journal.bone, action: openJournal)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            TimelineView(.everyMinute) { _ in card }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).deckScene()
+            TimelineView(.everyMinute) { _ in ZStack(alignment: .bottom) { card } }.deckItem(0)
         }
         .padding(.bottom, 14)
     }
@@ -139,11 +140,12 @@ struct NativeMindView: View {
                 go(.feeling)
             }
         }
-        .id(id).transition(reduceMotion ? .opacity : .cardUp)
+        .id(id).transition(.deckFront()).zIndex(Deck.level)
     }
 
     private func finish(_ id: String) {
         func set(_ done: Bool) {
+            if done { Deck.turn(.fling(.right)) } else { Deck.turn(entry: .from(.right)) }
             withAnimation(.smooth(duration: 0.5)) {
                 _ = log.updateBlocks(today) { entries in
                     guard let i = entries.firstIndex(where: { PlanMath.id($0) == id }) else { return }
@@ -251,7 +253,6 @@ struct NativeMindView: View {
             }
         }
         .padding(.bottom, 14)
-        .transition(reduceMotion ? .opacity : .cardUp)
     }
 }
 
@@ -413,7 +414,7 @@ struct TaskPicks: View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.name) { index, item in
-                    row(item, first: index == 0, small: small).zIndex(Double(items.count - index))
+                    row(item, first: index == 0, small: small).deckItem(index).zIndex(Double(items.count - index))
                 }
             }
             .padding(.bottom, 14).padding(.horizontal, 16)

@@ -1,0 +1,349 @@
+import SwiftUI
+
+// How the app moves: every screen is a hand of cards. New cards come up from below and the old ones
+// fall back; a finished card is flung off and the strip under it grows into its place. Quick, no bounce.
+// Cards only ever move, turn, scale evenly or get uncovered, so their letters are never stretched.
+
+/// What the next move looks like. Set right before the change that animates it.
+@MainActor enum Deck {
+    /// What a strip says, for its card to show as it opens.
+    struct Face {
+        let id: String
+        let name: String
+        let value: String
+        init(_ id: String, _ name: String, _ value: String = "") { self.id = id; self.name = name; self.value = value }
+    }
+
+    enum Side { case right, left }
+    enum Entry { case strip, from(Side) }
+    enum Exit { case under, fling(Side) }
+
+    nonisolated static let time = 0.3
+    /// Each card further back starts this much later.
+    nonisolated static let stagger = 0.035
+    nonisolated static let whole = time + 4 * stagger
+    nonisolated private static let curve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.22, y: 0.8), endControlPoint: UnitPoint(x: 0.2, y: 1))
+
+    /// Going deeper (Today to Edit), or coming back.
+    fileprivate(set) static var forward = true
+    /// The front card itself becomes the next screen's card.
+    fileprivate(set) static var growing = false
+    fileprivate(set) static var entry = Entry.strip
+    fileprivate(set) static var exit = Exit.under
+    /// Stacks front cards: a flung card passes over the next one, a raised strip over the old one.
+    private(set) static var level = 0.0
+    /// Which full page moves: 1 rises over and drops off, 0 waits underneath.
+    static var topLayer = 1
+    static var tabForward = true
+    /// Where each strip was last seen, so its card can grow from there.
+    static var strips: [String: CGRect] = [:]
+    /// How tall Today's front card is.
+    static var frontHeight: CGFloat = 276
+    private static var turns = 0
+
+    /// How much of a move is left, 0 to 1, for the card `index` places back.
+    nonisolated static func left(_ progress: Double, entering: Bool, index: Int = 0) -> Double {
+        let gone = (entering ? 1 - progress : progress) * whole - Double(min(index, 4)) * stagger
+        let eased = curve.value(at: min(1, max(0, gone / time)))
+        return entering ? 1 - eased : eased
+    }
+
+    /// Before changing screens.
+    static func screen(forward: Bool, growing: Bool = false) {
+        self.forward = forward
+        self.growing = growing
+    }
+
+    /// Before changing a stack's front card.
+    static func turn(_ exit: Exit = .under, entry: Entry = .strip) {
+        self.exit = exit
+        self.entry = entry
+        if case .fling = exit { level -= 1 } else { level += 1 }
+        turns += 1
+        let turn = turns
+        // A card that changes by itself later isn't flung.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            if turn == turns { self.exit = .under; self.entry = .strip }
+        }
+    }
+}
+
+extension Animation {
+    static var deck: Animation { .timingCurve(0.22, 0.8, 0.2, 1, duration: Deck.time) }
+}
+
+// MARK: Changing screens
+
+/// The move a screen is in the middle of, for its cards to follow.
+struct DeckMotion: Equatable {
+    var progress = 0.0
+    var entering = true
+    /// Falling back behind the new screen, rather than rising over the old one.
+    var under = false
+    var growing = false
+}
+
+private struct DeckMotionKey: EnvironmentKey { static let defaultValue = DeckMotion() }
+private struct ClosePageKey: EnvironmentKey { static let defaultValue: () -> Void = {} }
+
+extension EnvironmentValues {
+    var deck: DeckMotion {
+        get { self[DeckMotionKey.self] }
+        set { self[DeckMotionKey.self] = newValue }
+    }
+    /// Drops the page a `deckCover` raised.
+    var closePage: () -> Void {
+        get { self[ClosePageKey.self] }
+        set { self[ClosePageKey.self] = newValue }
+    }
+}
+
+private struct DeckScreen: ViewModifier, Animatable {
+    var progress: Double
+    let entering: Bool
+    var animatableData: Double { get { progress } set { progress = newValue } }
+
+    func body(content: Content) -> some View {
+        let under = entering != Deck.forward, growing = Deck.growing
+        let left = Deck.left(progress, entering: entering)
+        content
+            .transformEnvironment(\.deck) { deck in
+                // Arriving and leaving are two of these, one inside the other: the one at rest says nothing.
+                if progress > 0 { deck = DeckMotion(progress: progress, entering: entering, under: under, growing: growing) }
+            }
+            .compositingGroup()
+            .opacity(progress > 0 && under ? 1 - left * left : 1)
+            .allowsHitTesting(entering || progress == 0)
+    }
+}
+
+/// One card of a screen, `index` places back.
+private struct DeckItem: ViewModifier {
+    @Environment(\.deck) private var deck
+    let index: Int
+
+    func body(content: Content) -> some View {
+        let left = deck.progress == 0 ? 0 : Deck.left(deck.progress, entering: deck.entering, index: index)
+        // The card that grows holds still while the other screen's card covers it.
+        let grows = deck.growing && index == 0
+        let back = deck.under && !deck.growing
+        let y: CGFloat = grows ? 0 : back ? 34 * left : 760 * left
+        content
+            .clipShape(DeckWindow(height: Deck.frontHeight, left: grows && !deck.under ? left : 0))
+            .opacity(grows && !deck.under ? min(1, (1 - left) * 2.5) : 1)
+            .scaleEffect(back ? 1 - 0.12 * left : 1)
+            .offset(y: y)
+    }
+}
+
+/// A wheel, chart or figure: too big to deal like a card, so it settles into place.
+private struct DeckScene: ViewModifier {
+    @Environment(\.deck) private var deck
+
+    func body(content: Content) -> some View {
+        let left = deck.progress == 0 ? 0 : Deck.left(deck.progress, entering: deck.entering)
+        content.scaleEffect(1 - 0.06 * left).opacity(1 - left)
+    }
+}
+
+/// Shows a card's top `height` points, opening to all of it. Uncovers the card instead of stretching it.
+private struct DeckWindow: Shape {
+    let height: CGFloat
+    let left: Double
+
+    func path(in rect: CGRect) -> Path {
+        // At rest it's wide open, so the shadow isn't cut.
+        guard left > 0 else { return Path(rect.insetBy(dx: -1000, dy: -1000)) }
+        let tall = rect.height + (height - rect.height) * left
+        return Path(roundedRect: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(0, tall)), cornerRadius: 24)
+    }
+}
+
+// MARK: Changing the front card
+
+private struct DeckFront: ViewModifier, Animatable {
+    var progress: Double
+    let entering: Bool
+    /// The strip this card was, if it was one.
+    let strip: Deck.Face?
+    var animatableData: Double { get { progress } set { progress = newValue } }
+
+    private var side: Deck.Side? {
+        if entering { if case .from(let side) = Deck.entry { return side } } else if case .fling(let side) = Deck.exit { return side }
+        return nil
+    }
+
+    func body(content: Content) -> some View {
+        let left = progress == 0 ? 0 : Deck.left(progress, entering: entering)
+        let side = progress == 0 ? nil : self.side
+        let origin = entering && side == nil ? strip.flatMap { Deck.strips[$0.id] } : nil
+        let sign: CGFloat = side == .left ? -1 : 1
+        let rises = entering && side == nil && origin == nil
+        content
+            .overlay(alignment: .top) {
+                if let strip, origin != nil, left > 0 { face(strip).opacity(left) }
+            }
+            .clipShape(DeckWindow(height: JournalStrip.height, left: origin == nil ? 0 : left))
+            .visualEffect { view, space in
+                view.offset(y: origin.map { ($0.minY - space.frame(in: .global).minY) * left } ?? 0)
+            }
+            .rotationEffect(.degrees(side == nil ? 0 : 12 * sign * left))
+            .offset(x: side == nil ? 0 : 460 * sign * left, y: side != nil ? -30 * left : rises ? 46 * left : 0)
+            .opacity(rises || (!entering && side == nil) ? 1 - left : 1)
+            .allowsHitTesting(entering || progress == 0)
+    }
+
+    /// The strip's own look, fading off the card as it opens.
+    private func face(_ strip: Deck.Face) -> some View {
+        HStack(spacing: 12) {
+            Text(roomy: strip.name).font(.journal28()).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 0)
+            Text(strip.value).font(.journal15()).foregroundStyle(Journal.dark).lineLimit(1).layoutPriority(1)
+        }
+        .foregroundStyle(Journal.ink)
+        .padding(.horizontal, 20).frame(height: JournalStrip.height)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Journal.bone)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+// MARK: Pages and tabs
+
+/// A whole page as one big card: it rises over what was there, which steps back.
+private struct DeckPage: ViewModifier, Animatable {
+    var progress: Double
+    let entering: Bool
+    let layer: Int
+    var animatableData: Double { get { progress } set { progress = newValue } }
+
+    func body(content: Content) -> some View {
+        let left = progress == 0 ? 0 : Deck.left(progress, entering: entering)
+        let over = layer == Deck.topLayer
+        content
+            .clipShape(DeckEdge(rounded: over && left > 0))
+            .scaleEffect(over ? 1 : 1 - 0.06 * left)
+            .offset(y: over ? 900 * left : 0)
+            .opacity(over ? 1 : 1 - 0.65 * left)
+            .allowsHitTesting(entering || progress == 0)
+    }
+}
+
+/// A page's rounded top, drawn above its safe area.
+private struct DeckEdge: Shape {
+    let rounded: Bool
+    func path(in rect: CGRect) -> Path {
+        guard rounded else { return Path(rect.insetBy(dx: -1000, dy: -1000)) }
+        return Path(roundedRect: CGRect(x: rect.minX, y: rect.minY - 47, width: rect.width, height: rect.height + 400), cornerRadius: 24)
+    }
+}
+
+private struct TabSlide: ViewModifier, Animatable {
+    var progress: Double
+    let entering: Bool
+    var animatableData: Double { get { progress } set { progress = newValue } }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: (Deck.tabForward == entering ? 48 : -48) * progress)
+            .opacity(1 - progress)
+            .allowsHitTesting(entering || progress == 0)
+    }
+}
+
+@MainActor extension AnyTransition {
+    private static func deck<M: ViewModifier>(_ animation: Animation, _ move: (Double, Bool) -> M) -> AnyTransition {
+        guard !UIAccessibility.isReduceMotionEnabled else { return .opacity }
+        return .asymmetric(insertion: .modifier(active: move(1, true), identity: move(0, true)),
+                           removal: .modifier(active: move(1, false), identity: move(0, false))).animation(animation)
+    }
+
+    /// A screen whose cards use `deckItem` and `deckScene`.
+    static var deckScreen: AnyTransition { deck(.linear(duration: Deck.whole)) { DeckScreen(progress: $0, entering: $1) } }
+
+    /// A stack's front card. Give it the strip it was, and it grows from there.
+    static func deckFront(_ strip: Deck.Face? = nil) -> AnyTransition {
+        deck(.linear(duration: Deck.whole)) { DeckFront(progress: $0, entering: $1, strip: strip) }
+    }
+
+    static func deckPage(_ layer: Int) -> AnyTransition {
+        deck(.linear(duration: Deck.whole)) { DeckPage(progress: $0, entering: $1, layer: layer) }
+    }
+
+    static var deckTab: AnyTransition {
+        deck(.timingCurve(0.22, 0.8, 0.2, 1, duration: 0.2)) { TabSlide(progress: $0, entering: $1) }
+    }
+
+    /// A strip joining the stack slides out from under the card above. One leaving has become the front card.
+    static var deckStrip: AnyTransition {
+        guard !UIAccessibility.isReduceMotionEnabled else { return .opacity }
+        return .asymmetric(insertion: .offset(y: -30).combined(with: .opacity), removal: .identity)
+    }
+}
+
+extension View {
+    func deckItem(_ index: Int) -> some View { modifier(DeckItem(index: index)) }
+    func deckScene() -> some View { modifier(DeckScene()) }
+
+    /// A page under the same header, rising over the one it came from.
+    func page() -> some View {
+        frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Journal.ink).transition(.deckPage(1)).zIndex(1)
+    }
+
+    /// Raises a page over the whole app. The page drops itself with `closePage`.
+    func deckCover<Item, Page: View>(item: Binding<Item?>, @ViewBuilder page: @escaping (Item) -> Page) -> some View {
+        modifier(DeckCover(item: item, page: page))
+    }
+
+    func deckCover<Page: View>(isPresented: Binding<Bool>, @ViewBuilder page: @escaping () -> Page) -> some View {
+        deckCover(item: Binding<Bool?>(get: { isPresented.wrappedValue ? true : nil }, set: { isPresented.wrappedValue = $0 != nil })) { _ in page() }
+    }
+}
+
+private struct DeckCover<Item, Page: View>: ViewModifier {
+    @Binding var item: Item?
+    @ViewBuilder let page: (Item) -> Page
+    /// Kept while the page drops away.
+    @State private var held: Item?
+    @State private var shown = false
+    @State private var up = false
+
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(isPresented: $shown) {
+                ZStack {
+                    Color.clear
+                    if up, let held {
+                        page(held).environment(\.closePage) { item = nil }.transition(.deckPage(1))
+                    }
+                }
+                .presentationBackground(.clear)
+                .onAppear { raise(true) }
+            }
+            .onChange(of: item != nil, initial: true) { _, open in
+                if open {
+                    held = item
+                    if shown { raise(true) } else { present(true) }
+                } else if shown {
+                    raise(false)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Deck.whole) {
+                        guard item == nil else { return }
+                        present(false)
+                        held = nil
+                    }
+                }
+            }
+    }
+
+    private func raise(_ open: Bool) {
+        Deck.topLayer = 1
+        withAnimation(.deck) { up = open }
+    }
+
+    /// The system's own slide is off: the page inside does the moving.
+    private func present(_ open: Bool) {
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { shown = open }
+    }
+}

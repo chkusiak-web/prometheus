@@ -494,7 +494,10 @@ struct QuestPicker: View {
                     }
                 }
             }
-            .id(own ? -1 : index).transition(.cardUp)
+            .id(own ? -1 : index)
+            .transition(.deckFront(own ? Deck.Face("own", "Write your own", "")
+                                   : options.indices.contains(index) ? Deck.Face(options[index].name, options[index].name, options[index].trait) : nil))
+            .zIndex(Deck.level)
         }
         .onAppear { if options.isEmpty { options = suggestions } }
     }
@@ -504,10 +507,14 @@ struct QuestPicker: View {
     private var strips: [JournalStrip] {
         options.indices.filter { $0 != index }.map { i in
             JournalStrip(id: options[i].name, name: options[i].name, value: options[i].trait) {
-                withAnimation(.smooth(duration: 0.3)) { index = i }
+                Deck.turn()
+                withAnimation(.deck) { index = i }
             }
         } + [
-            JournalStrip(id: "own", name: "Write your own") { withAnimation(.smooth(duration: 0.3)) { own = true; typing = true } },
+            JournalStrip(id: "own", name: "Write your own") {
+                Deck.turn()
+                withAnimation(.deck) { own = true; typing = true }
+            },
             JournalStrip(id: "none", name: "No quest") { pick(nil) }
         ]
     }

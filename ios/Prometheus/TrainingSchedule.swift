@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The training year, a week at a time: what each day is, swapping two days, and saving one for later.
 struct TrainingSchedule: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closePage) private var dismiss
     let log: NativeLog
     let today: String
     @State private var toast: JournalToast?
@@ -26,7 +26,7 @@ struct TrainingSchedule: View {
         let ordered = dates.indices.sorted { dates[$0] < dates[$1] }
         let now = max(0, (ordered.lastIndex { dates[$0] <= today } ?? 0) / 7), shown = week ?? now
         JournalPage(moving != nil ? "Swap with" : shown == now ? "This week" : shown == 52 ? "Last day" : "Week \(shown + 1)",
-                    toast: $toast, close: { if moving != nil { withAnimation(.smooth(duration: 0.3)) { moving = nil } } else { dismiss() } }) {
+                    toast: $toast, close: { if moving != nil { withAnimation(.deck) { moving = nil } } else { dismiss() } }) {
             if moving == nil {
                 arrow("Week before", "chevron.left", to: shown - 1)
                 arrow("Week after", "chevron.right", to: shown + 1)
@@ -102,7 +102,7 @@ struct TrainingSchedule: View {
                     HStack(spacing: 10) {
                         JournalPill(text: log.isStacked(session.name, source: source) ? "Saved" : "Save for later") { save(session.name, source, session.minutes) }
                         if canSwap {
-                            JournalPill(text: "Swap days") { toast = nil; withAnimation(.smooth(duration: 0.3)) { moving = index } }
+                            JournalPill(text: "Swap days") { toast = nil; withAnimation(.deck) { moving = index } }
                         }
                     }
                     .padding(.top, 8)
@@ -123,7 +123,7 @@ struct TrainingSchedule: View {
         var next = dates
         next.swapAt(a, b)
         guard log.update({ $0["bodyWeek"] = next }) else { return }
-        withAnimation(.smooth(duration: 0.3)) { moving = nil; open = nil }
+        withAnimation(.deck) { moving = nil; open = nil }
         toast = JournalToast(text: "Days swapped") { log.update { $0["bodyWeek"] = before } }
     }
 }

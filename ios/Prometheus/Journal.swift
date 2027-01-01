@@ -219,7 +219,7 @@ struct JournalHeader<Title: View, Buttons: View>: View {
                     .foregroundStyle(Journal.text).transition(.opacity)
                 Spacer(minLength: 0)
                 Button {
-                    withAnimation(.smooth(duration: 0.25)) { self.toast = nil; toast.undo() }
+                    withAnimation(.deck) { self.toast = nil; toast.undo() }
                 } label: {
                     Text("Undo").font(.journal15(700)).foregroundStyle(Journal.ink)
                         .padding(.horizontal, 18).frame(height: 44)
@@ -238,7 +238,7 @@ struct JournalHeader<Title: View, Buttons: View>: View {
             AccessibilityNotification.Announcement(toast.text).post()
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
-            withAnimation(.smooth(duration: 0.25)) { self.toast = nil }
+            withAnimation(.deck) { self.toast = nil }
         }
     }
 }
@@ -252,8 +252,12 @@ extension JournalHeader where Title == JournalPageTitle {
 struct JournalPageTitle: View {
     let text: String
     var body: some View {
-        Text(roomy: text.uppercased(), gap: 4).font(.journal42).foregroundStyle(Journal.text)
-            .lineLimit(1).minimumScaleFactor(0.7).accessibilityLabel(text).accessibilityAddTraits(.isHeader)
+        ZStack(alignment: .leading) {
+            Text(roomy: text.uppercased(), gap: 4).font(.journal42).foregroundStyle(Journal.text)
+                .lineLimit(1).minimumScaleFactor(0.7).accessibilityLabel(text).accessibilityAddTraits(.isHeader)
+                .id(text)
+                .transition(.asymmetric(insertion: .offset(y: 14).combined(with: .opacity), removal: .offset(y: -14).combined(with: .opacity)))
+        }
     }
 }
 
@@ -420,6 +424,10 @@ struct JournalStripView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
         .accessibilityHint(strip.hint)
+        // The part that shows, for its card to grow from.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            Deck.strips[strip.id] = CGRect(x: $0.minX, y: $0.minY + JournalStrip.tuck, width: $0.width, height: JournalStrip.height)
+        }
         .padding(.top, -JournalStrip.tuck)
     }
 }
@@ -431,19 +439,12 @@ struct JournalStack<Front: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            front.zIndex(Double(strips.count + 1))
+            ZStack { front }.deckItem(0).zIndex(Double(strips.count + 1))
             ForEach(Array(strips.enumerated()), id: \.element.id) { index, strip in
-                JournalStripView(strip: strip).zIndex(Double(strips.count - index))
+                JournalStripView(strip: strip).deckItem(index + 1).zIndex(Double(strips.count - index)).transition(.deckStrip)
             }
         }
         .padding(.bottom, 14)
-    }
-}
-
-extension AnyTransition {
-    /// A card coming to the front of the stack.
-    static var cardUp: AnyTransition {
-        .asymmetric(insertion: .offset(y: 46).combined(with: .scale(scale: 0.97)), removal: .identity)
     }
 }
 
@@ -462,6 +463,8 @@ struct JournalTitle: UIViewRepresentable {
         let label = UILabel()
         label.numberOfLines = 0
         label.clipsToBounds = false
+        // Never stretched while its card changes size.
+        label.contentMode = .topLeft
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return label
@@ -553,6 +556,7 @@ private struct CapsTextView: UIViewRepresentable {
         view.layoutManager.delegate = context.coordinator
         view.delegate = context.coordinator
         view.backgroundColor = .clear
+        view.contentMode = .topLeft
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.showsVerticalScrollIndicator = false

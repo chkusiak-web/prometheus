@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Where your weight is heading, and the numbers that steer it. Every tap saves.
 struct WeightGoal: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closePage) private var dismiss
     let log: NativeLog
     @State private var toast: JournalToast?
     @State private var small = ""
@@ -112,7 +112,7 @@ struct WeightGoal: View {
 
 /// Last week's averages, how the knee held up, and a note. Sundays only, from Today.
 struct SundayReview: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closePage) private var dismiss
     let log: NativeLog
     /// Saved: the message Today shows.
     let saved: (JournalToast) -> Void

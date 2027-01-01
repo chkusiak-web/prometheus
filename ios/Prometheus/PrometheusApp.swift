@@ -67,13 +67,14 @@ private struct PrometheusRootView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
+            ZStack {
+                Group {
                 if selection == .today {
-                    NativeTodayView(log: log, hidesTabs: $hidesTabs)
+                    NativeTodayView(log: log, hidesTabs: $hidesTabs.animation(.deck))
                 } else if selection == .mind {
-                    NativeMindView(log: log, hidesTabs: $hidesTabs)
+                    NativeMindView(log: log, hidesTabs: $hidesTabs.animation(.deck))
                 } else if selection == .body {
-                    NativeBodyView(log: log, hidesTabs: $hidesTabs)
+                    NativeBodyView(log: log, hidesTabs: $hidesTabs.animation(.deck))
                 } else if selection == .soul {
                     NativeSoulView(log: log)
                 } else {
@@ -90,11 +91,13 @@ private struct PrometheusRootView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+                .id(selection).transition(.deckTab)
+            }
             .foregroundStyle(Palette.ink)
             .background((isBlack ? Journal.ink : Palette.bone).ignoresSafeArea())
             .preferredColorScheme(isBlack ? .dark : nil)
             .stackToast(bottom: 64)
-            .safeAreaInset(edge: .bottom, spacing: 0) { if !hidesTabs { tabBar } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if !hidesTabs { tabBar.transition(.move(edge: .bottom)) } }
             .toolbar(.hidden, for: .navigationBar)
             .id(appDay)
             .onChange(of: selection) { _, _ in log.reload() }
@@ -123,7 +126,11 @@ private struct PrometheusRootView: View {
         HStack(spacing: 0) {
             ForEach(PrometheusTab.allCases) { tab in
                 let on = selection == tab, shape = PillarShape(tab.rawValue.lowercased())
-                Button { selection = tab } label: {
+                Button {
+                    let tabs = PrometheusTab.allCases
+                    Deck.tabForward = tabs.firstIndex(of: tab)! > tabs.firstIndex(of: selection)!
+                    withAnimation(.deck) { selection = tab }
+                } label: {
                     shape.fill(on ? Journal.bone : .clear)
                         .overlay(shape.stroke(on ? Journal.bone : Journal.muted, style: StrokeStyle(lineWidth: 1.7, lineJoin: .round)))
                         .frame(width: 26, height: 26)

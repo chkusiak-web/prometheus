@@ -4,7 +4,6 @@ import SwiftUI
 // The triangle and a trait's quests open in the same place.
 
 struct NativeSoulView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let log: NativeLog
 
     private enum Screen: Equatable { case chart, triangle, trait(String) }
@@ -22,13 +21,14 @@ struct NativeSoulView: View {
     var body: some View {
         VStack(spacing: 18) {
             JournalHeader(title, toast: $toast) {
-                if screen != .chart { JournalRound(label: "Close", icon: .symbol("plus"), turned: true, action: close) }
+                if screen != .chart { JournalRound(label: "Close", icon: .symbol("plus"), turned: true, action: close).transition(.scale(scale: 0.5).combined(with: .opacity)) }
             }
-            Group {
+            ZStack {
                 switch screen {
-                case .chart: chart
-                case .triangle: triangle
-                case .trait(let name): TaskPicks(log: log, name: name, pillar: "soul", items: quests(in: name), say: say)
+                case .chart: chart.transition(.deckScreen)
+                case .triangle: triangle.transition(.deckScreen).zIndex(1)
+                case .trait(let name):
+                    TaskPicks(log: log, name: name, pillar: "soul", items: quests(in: name), say: say).transition(.deckScreen).zIndex(1)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -59,7 +59,10 @@ struct NativeSoulView: View {
         }
     }
 
-    private func go(_ next: Screen) { withAnimation(.smooth(duration: 0.3)) { screen = next } }
+    private func go(_ next: Screen) {
+        Deck.screen(forward: next != .chart)
+        withAnimation(.deck) { screen = next }
+    }
 
     private func close() {
         if screen == .triangle, traits != saved, !traits.isEmpty {
@@ -70,7 +73,7 @@ struct NativeSoulView: View {
     }
 
     private func say(_ text: String, undo: @escaping () -> Void) {
-        withAnimation(.smooth(duration: 0.25)) { toast = JournalToast(text: text, undo: undo) }
+        withAnimation(.deck) { toast = JournalToast(text: text, undo: undo) }
     }
 
     // MARK: The chart
@@ -87,8 +90,8 @@ struct NativeSoulView: View {
                 JournalRound(label: saved.count == 3 ? "Change your triangle" : "Trace your triangle", icon: .triangle, size: 72,
                              fill: Journal.soul, action: openTriangle)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            TimelineView(.everyMinute) { _ in card(weakest: weakest) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).deckScene()
+            TimelineView(.everyMinute) { _ in ZStack(alignment: .bottom) { card(weakest: weakest) } }.deckItem(0)
         }
         .padding(.bottom, 14)
     }
@@ -113,14 +116,16 @@ struct NativeSoulView: View {
                          fill: Journal.soul) { if let quest { finish(quest) } }
                 .opacity(quest == nil ? 0.3 : 1).disabled(quest == nil)
             JournalRound(label: "Another quest", icon: .symbol("chevron.right"), size: 72, fill: Color(hex: "#D8D2C6")) {
-                withAnimation(.smooth(duration: 0.3)) { skips += 1 }
+                Deck.turn(.fling(.left))
+                withAnimation(.deck) { skips += 1 }
             }
         }
-        .id(quest?.name).transition(reduceMotion ? .opacity : .cardUp)
+        .id(quest?.name).transition(.deckFront()).zIndex(Deck.level)
     }
 
     private func finish(_ quest: SoulLogic.Quest) {
         let before = DayPlan.Snapshot(log.root, days: [today]), skipped = skips
+        Deck.turn(.fling(.right))
         withAnimation(.smooth(duration: 0.5)) {
             if let id = quest.id {
                 log.updateBlocks(today) { entries in
@@ -135,6 +140,7 @@ struct NativeSoulView: View {
         }
         completions += 1
         say("Done") {
+            Deck.turn(entry: .from(.right))
             withAnimation(.smooth(duration: 0.5)) {
                 _ = log.update { before.restore(&$0) }
                 skips = skipped
@@ -159,13 +165,14 @@ struct NativeSoulView: View {
             TraitChart(selected: traits, sky: TraitChart.Sky()) { name in
                 if traits.contains(name) { traits.remove(name) } else if traits.count < 3 { traits.insert(name) }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity).deckScene()
             PillarCard(name: traits.isEmpty ? "Which three were you today?"
                             : NativeLog.soulTraits.filter(traits.contains).map(TraitChart.short).joined(separator: ", "),
                        time: "", label: "\(traits.count) of 3", color: Journal.soul, lines: 2) {
                 JournalRound(label: "Save triangle", icon: .symbol("checkmark"), size: 72, fill: Journal.soul, action: saveTriangle)
                     .opacity(traits.count == 3 ? 1 : 0.3).disabled(traits.count != 3)
             }
+            .deckItem(0)
         }
         .padding(.bottom, 14)
     }

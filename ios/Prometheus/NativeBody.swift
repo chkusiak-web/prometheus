@@ -21,11 +21,12 @@ struct NativeBodyView: View {
     private var today: String { BodyDate.today }
 
     var body: some View {
-        Group {
+        ZStack {
             switch screen {
-            case .main, .log: page
+            case .main, .log: page.transition(.deckPage(0))
             case .food(let start):
                 FoodLog(log: log, start: start, hidesTabs: $hidesTabs) { go(.main) }
+                    .background(Journal.ink.ignoresSafeArea()).transition(.deckPage(1)).zIndex(1)
             case .workout(let intent, let now):
                 NativeWorkoutView(log: log, intent: intent, startsNow: now) { message in
                     hidesTabs = false
@@ -33,13 +34,14 @@ struct NativeBodyView: View {
                     go(.main)
                 }
                 .onAppear { hidesTabs = true }
+                .transition(.deckPage(1)).zIndex(1)
             }
         }
         .background(Journal.ink.ignoresSafeArea())
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .onChange(of: padUp) { _, up in hidesTabs = up }
         .onDisappear { hidesTabs = false }
-        .fullScreenCover(isPresented: $planOpen) { WeightGoal(log: log) }
+        .deckCover(isPresented: $planOpen) { WeightGoal(log: log) }
         #if DEBUG
         // Simulator checks: launch with -body and one of these to land there.
         .task {
@@ -63,10 +65,16 @@ struct NativeBodyView: View {
     private var page: some View {
         VStack(spacing: 0) {
             JournalHeader(screen == .log ? "Log" : "Body", toast: $toast) {
-                if screen == .log { JournalRound(label: "Close", icon: .symbol("plus"), turned: true) { go(.main) } }
+                if screen == .log { JournalRound(label: "Close", icon: .symbol("plus"), turned: true) { go(.main) }.transition(.scale(scale: 0.5).combined(with: .opacity)) }
             }
             .padding(.horizontal, Journal.margin)
-            if screen == .log { logDeck.padding(.top, 18) } else { main.padding(.top, 6) }
+            ZStack {
+                if screen == .log {
+                    logDeck.padding(.top, 18).transition(.deckScreen).zIndex(1)
+                } else {
+                    main.padding(.top, 6).transition(.deckScreen)
+                }
+            }
         }
         .padding(.top, 5)
         .frame(maxWidth: 520).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -74,16 +82,19 @@ struct NativeBodyView: View {
 
     private func go(_ next: Screen) {
         padUp = false
-        withAnimation(.smooth(duration: 0.3)) { screen = next }
+        Deck.topLayer = 1
+        Deck.screen(forward: false)
+        withAnimation(.deck) { screen = next }
     }
 
     private func open(_ next: LogItem) {
         toast = nil
-        withAnimation(.smooth(duration: 0.3)) { item = next; screen = .log; padUp = next == .weight }
+        if screen == .log { Deck.turn() } else { Deck.screen(forward: true) }
+        withAnimation(.deck) { item = next; screen = .log; padUp = next == .weight }
     }
 
     private func say(_ text: String, undo: @escaping () -> Void) {
-        withAnimation(.smooth(duration: 0.25)) { toast = JournalToast(text: text, undo: undo) }
+        withAnimation(.deck) { toast = JournalToast(text: text, undo: undo) }
     }
 
     // MARK: The main screen
@@ -105,8 +116,8 @@ struct NativeBodyView: View {
                 .accessibilityHint("Shows the other side")
                 rings
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            TimelineView(.everyMinute) { _ in card }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).deckScene()
+            TimelineView(.everyMinute) { _ in card }.deckItem(0)
         }
         .padding(.horizontal, Journal.margin).padding(.bottom, 14)
     }
@@ -222,7 +233,7 @@ struct NativeBodyView: View {
                     case .weight: weightCard
                     }
                 }
-                .id(item).transition(reduceMotion ? .opacity : .cardUp)
+                .id(item).transition(.deckFront(Deck.Face(item.rawValue, item.rawValue))).zIndex(Deck.level)
             }
             .padding(.horizontal, Journal.margin).padding(.bottom, padUp ? -14 : 0)
             if padUp { NumberPad { key in lbs = BodyLogic.typed(key, into: lbs, fresh: fresh); fresh = false } }
@@ -305,10 +316,10 @@ struct NativeBodyView: View {
                 .frame(height: 42)
                 WeightLine(weeks: BodyLogic.weeks(weights, days: days), now: good ? value : nil, goal: goal)
                     .contentShape(Rectangle())
-                    .onTapGesture { withAnimation(.smooth(duration: 0.25)) { padUp = false } }
+                    .onTapGesture { withAnimation(.deck) { padUp = false } }
                     .padding(.vertical, 12)
                 HStack(alignment: .center, spacing: 8) {
-                    Button { fresh = true; withAnimation(.smooth(duration: 0.25)) { padUp = true } } label: {
+                    Button { fresh = true; withAnimation(.deck) { padUp = true } } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             TypedNumber(text: lbs, fresh: fresh && padUp, caret: padUp)
                             Text("pounds").font(.journal15(700))

@@ -62,7 +62,7 @@ struct NativeWorkoutView: View {
             load()
         }
         .onChange(of: spot) { _, _ in load() }
-        .fullScreenCover(isPresented: $schedule) { TrainingSchedule(log: log, today: today) }
+        .deckCover(isPresented: $schedule) { TrainingSchedule(log: log, today: today) }
         .confirmationDialog("Discard this workout?", isPresented: $discarding, titleVisibility: .visible) {
             Button("Discard workout", role: .destructive, action: discard)
         }
@@ -96,8 +96,8 @@ struct NativeWorkoutView: View {
         if let choosing {
             ExerciseList(swapping: choosing == .swap ? exercise.name : nil, pick: { name in
                 if choosing == .swap { swap(name) } else { add(name) }
-                withAnimation(.smooth(duration: 0.3)) { self.choosing = nil }
-            }, close: { withAnimation(.smooth(duration: 0.3)) { self.choosing = nil } })
+                withAnimation(.deck) { self.choosing = nil }
+            }, close: { withAnimation(.deck) { self.choosing = nil } })
         } else if finishing || BodyLogic.nextOpen(run.ex, from: index) == nil {
             done(run).transition(.opacity)
         } else if let end = run.restUntil, end > NativeTraining.now {
@@ -168,12 +168,12 @@ struct NativeWorkoutView: View {
     private func options(_ run: NativeRun, exercise: NativeExercise) -> some View {
         let word = Self.word(Self.kind(exercise.name)).lowercased()
         return Menu {
-            Button("Swap exercise", systemImage: "arrow.left.arrow.right") { withAnimation(.smooth(duration: 0.3)) { choosing = .swap } }
+            Button("Swap exercise", systemImage: "arrow.left.arrow.right") { withAnimation(.deck) { choosing = .swap } }
             Button("Add a \(word)", systemImage: "plus") { addSet() }
-            Button("Add an exercise", systemImage: "dumbbell") { withAnimation(.smooth(duration: 0.3)) { choosing = .add } }
+            Button("Add an exercise", systemImage: "dumbbell") { withAnimation(.deck) { choosing = .add } }
             Divider()
             if run.ex.contains(where: { $0.sets.contains { $0.done && $0.r > 0 } }) {
-                Button("Finish now", systemImage: "checkmark") { withAnimation(.smooth(duration: 0.3)) { finishing = true } }
+                Button("Finish now", systemImage: "checkmark") { withAnimation(.deck) { finishing = true } }
             }
             Button("Discard workout", systemImage: "trash", role: .destructive) { discarding = true }
         } label: {
@@ -259,7 +259,7 @@ struct NativeWorkoutView: View {
 
     private func skipRest() {
         guard run?.restUntil != nil else { return }
-        withAnimation(.smooth(duration: 0.3)) { change { $0.restUntil = nil } }
+        withAnimation(.deck) { change { $0.restUntil = nil } }
     }
 
     private func intervals(_ run: NativeRun, from pending: Int, start: Double) -> some View {
@@ -316,7 +316,7 @@ struct NativeWorkoutView: View {
             .padding(.horizontal, Journal.margin)
             HStack {
                 if over { JournalPill(text: "Undo set", action: undoSet) } else {
-                    JournalPill(text: "Keep going") { withAnimation(.smooth(duration: 0.3)) { finishing = false } }
+                    JournalPill(text: "Keep going") { withAnimation(.deck) { finishing = false } }
                 }
                 Spacer()
                 JournalRound(label: "Finish workout", icon: .symbol("checkmark"), size: 72, fill: Self.orange, ink: .white) { finish(run) }
@@ -412,12 +412,12 @@ struct NativeWorkoutView: View {
     }
 
     private func go(to index: Int) {
-        withAnimation(.smooth(duration: 0.3)) { change { $0.cur = index; $0.restUntil = nil; $0.clock = nil } }
+        withAnimation(.deck) { change { $0.cur = index; $0.restUntil = nil; $0.clock = nil } }
     }
 
     private func logSet(_ index: Int, _ set: Int) {
         history.append([index, set])
-        withAnimation(.smooth(duration: 0.3)) {
+        withAnimation(.deck) {
             change { next in
                 var finished = draft
                 finished.done = true
@@ -449,7 +449,7 @@ struct NativeWorkoutView: View {
             last = order.lazy.compactMap { index in run.ex[index].sets.lastIndex(where: \.done).map { [index, $0] } }.first
         }
         guard let last else { return }
-        withAnimation(.smooth(duration: 0.3)) {
+        withAnimation(.deck) {
             finishing = false
             change { $0.ex[last[0]].sets[last[1]].done = false; $0.cur = last[0]; $0.restUntil = nil; $0.clock = nil }
         }
@@ -482,7 +482,7 @@ struct NativeWorkoutView: View {
     /// Logs the rounds finished since the clock started, and stops it.
     private func endIntervals(_ index: Int, from pending: Int, done: Int) {
         guard run?.clock != nil else { return }
-        withAnimation(.smooth(duration: 0.3)) {
+        withAnimation(.deck) {
             change { next in
                 for set in next.ex[index].sets.indices where set >= pending && set < pending + done { next.ex[index].sets[set].done = true }
                 next.clock = nil
@@ -650,7 +650,7 @@ struct JournalTape: View {
                     LazyHStack(spacing: 0) {
                         ForEach(values.indices, id: \.self) { index in
                             let on = index == spot
-                            Button { withAnimation(.smooth(duration: 0.25)) { spot = index } } label: {
+                            Button { withAnimation(.deck) { spot = index } } label: {
                                 Text(roomy: words(values[index])).font(on ? .journal42 : .journal28(700)).monospacedDigit()
                                     .lineLimit(1).minimumScaleFactor(0.5).opacity(on ? 1 : 0.4)
                                     .frame(width: width, height: space.size.height).contentShape(Rectangle())

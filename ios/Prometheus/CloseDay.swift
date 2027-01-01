@@ -19,7 +19,8 @@ struct CloseDay: View {
     var body: some View {
         JournalStack(strips: typing ? [] : strips) {
             Group { if step == 1 { question } else { triangle } }
-                .id(step).transition(.cardUp)
+                .id(step).transition(.deckFront(step == 1 ? Deck.Face("today", "Today", rating.map { "\($0) of 5" } ?? "Not answered")
+                                                 : Deck.Face("triangle", "Triangle", "\(traits.count) of 3"))).zIndex(Deck.level)
         }
         .onAppear {
             reflection = day["reflection"] as? String ?? ""
@@ -38,7 +39,10 @@ struct CloseDay: View {
         log.updateDay(today) { CloseDayProgress.save(&$0, rating: rating, reflection: reflection, traits: traits, step: step) }
     }
 
-    private func go(_ to: Int) { withAnimation(.smooth(duration: 0.3)) { step = to } }
+    private func go(_ to: Int) {
+        Deck.turn()
+        withAnimation(.deck) { step = to }
+    }
 
     private var strips: [JournalStrip] {
         let count = DayPlan.planned(DayPlan.blocks(log.root, BodyDate.add(today, days: 1))).count

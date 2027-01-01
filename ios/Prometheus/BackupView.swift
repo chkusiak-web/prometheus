@@ -49,7 +49,7 @@ struct BackupPage: View {
             .scrollBounceBehavior(.basedOnSize)
             HStack(spacing: 10) {
                 if let candidate {
-                    JournalPill(text: "Keep what I have") { withAnimation(.smooth(duration: 0.3)) { self.candidate = nil } }
+                    JournalPill(text: "Keep what I have") { withAnimation(.deck) { self.candidate = nil } }
                     Spacer(minLength: 0)
                     JournalRound(label: "Load this backup", icon: .symbol("checkmark"), size: 72) { load(candidate) }
                 } else {
@@ -69,7 +69,7 @@ struct BackupPage: View {
                 let incoming = try BackupSnapshot(data: Data(contentsOf: url))
                 if incoming.data == stored?.data { problem = "That’s what the app already has." } else {
                     toast = nil
-                    withAnimation(.smooth(duration: 0.3)) { candidate = incoming }
+                    withAnimation(.deck) { candidate = incoming }
                 }
             } catch { problem = "That file couldn’t be loaded. \(error.localizedDescription)" }
         }
@@ -99,7 +99,7 @@ struct BackupPage: View {
     private func load(_ backup: BackupSnapshot) {
         let before = stored
         guard write(backup) else { return }
-        withAnimation(.smooth(duration: 0.3)) { candidate = nil }
+        withAnimation(.deck) { candidate = nil }
         if let before { toast = JournalToast(text: "Backup loaded") { _ = write(before) } }
     }
 

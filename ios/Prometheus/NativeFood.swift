@@ -83,14 +83,16 @@ struct FoodLog: View {
                 JournalRound(label: "Close", icon: .symbol("plus"), turned: true, action: back)
             }
             .padding(.horizontal, Journal.margin)
-            switch mode {
-            case .day: dayPage
-            case .make:
-                NewFood(log: log, draft: draft, saved: made, delete: deleteMine)
-            case .scan:
-                BarcodePage(found: lookUp, type: { mode = .day; startTyping() }).padding(.top, 12)
-            case .targets:
-                FoodTargets(log: log).padding(.horizontal, Journal.margin)
+            ZStack(alignment: .top) {
+                switch mode {
+                case .day: dayPage.transition(.deckPage(0))
+                case .make:
+                    NewFood(log: log, draft: draft, saved: made, delete: deleteMine).page()
+                case .scan:
+                    BarcodePage(found: lookUp, type: { mode = .day; startTyping() }).padding(.top, 12).page()
+                case .targets:
+                    FoodTargets(log: log).padding(.horizontal, Journal.margin).page()
+                }
             }
         }
         .padding(.top, 5)
@@ -101,7 +103,7 @@ struct FoodLog: View {
         .task(id: searchKey) { await search() }
         .onAppear { if typing { startTyping() } }
         .onChange(of: focused) { _, now in
-            if now { typing = true } else if typing, mode == .day, portion == nil { withAnimation(.smooth(duration: 0.25)) { typing = false } }
+            if now { typing = true } else if typing, mode == .day, portion == nil { withAnimation(.deck) { typing = false } }
         }
         .onChange(of: typing || portion != nil || mode == .make, initial: true) { _, full in hidesTabs = full }
         .sensoryFeedback(.success, trigger: toast?.id) { _, now in now != nil }
@@ -132,11 +134,11 @@ struct FoodLog: View {
     }
 
     private func back() {
-        if mode != .day { withAnimation(.smooth(duration: 0.25)) { mode = .day } }
+        if mode != .day { withAnimation(.deck) { mode = .day } }
         else if let open = portion {
-            withAnimation(.smooth(duration: 0.25)) { portion = nil }
+            withAnimation(.deck) { portion = nil }
             if open.id == nil { startTyping() }
-        } else if typing { query = ""; focused = false; withAnimation(.smooth(duration: 0.25)) { typing = false } }
+        } else if typing { query = ""; focused = false; withAnimation(.deck) { typing = false } }
         else { close() }
     }
 
@@ -146,7 +148,7 @@ struct FoodLog: View {
     }
 
     private func say(_ text: String, undo: @escaping () -> Void) {
-        withAnimation(.smooth(duration: 0.25)) { toast = JournalToast(text: text, undo: undo) }
+        withAnimation(.deck) { toast = JournalToast(text: text, undo: undo) }
     }
 
     // MARK: The day
@@ -200,7 +202,7 @@ struct FoodLog: View {
                     guard typing || portion != nil, rows > 0 else { return }
                     // The last thing logged stays in view above the line.
                     let anchor: UnitPoint = portion == nil ? .top : .bottom
-                    DispatchQueue.main.async { withAnimation(.smooth(duration: 0.25)) { reader.scrollTo("last", anchor: anchor) } }
+                    DispatchQueue.main.async { withAnimation(.deck) { reader.scrollTo("last", anchor: anchor) } }
                 }
             }
             .padding(.top, 6)
@@ -246,7 +248,7 @@ struct FoodLog: View {
             guard portion?.id != nil || portion == nil, let id, let saved = entries.first(where: { $0["id"] as? String == id }) else { return }
             toast = nil
             query = ""
-            withAnimation(.smooth(duration: 0.25)) { portion = Portion(logged: saved, id: id); typing = false }
+            withAnimation(.deck) { portion = Portion(logged: saved, id: id); typing = false }
             focused = false
         } label: {
             HStack(spacing: 12) {
@@ -268,7 +270,7 @@ struct FoodLog: View {
     private var strip: some View {
         let target = log.foodTarget, eaten = Self.calories(live), left = target - eaten
         let whole = ["Breakfast", "Lunch", "Dinner"].allSatisfy { !rows($0).isEmpty }, onTarget = whole && abs(left) <= 50
-        return Button { focused = false; typing = false; toast = nil; withAnimation(.smooth(duration: 0.25)) { mode = .targets } } label: {
+        return Button { focused = false; typing = false; toast = nil; withAnimation(.deck) { mode = .targets } } label: {
             GeometryReader { space in
                 let unit = (space.size.width - 42) / 4.5
                 HStack(alignment: .top, spacing: 14) {
@@ -356,7 +358,7 @@ struct FoodLog: View {
                 }
                 .buttonStyle(JournalPress()).accessibilityLabel("Add this, \(energy(top)) calories")
             } else if query.isEmpty {
-                Button { focused = false; typing = false; toast = nil; withAnimation(.smooth(duration: 0.25)) { mode = .scan } } label: {
+                Button { focused = false; typing = false; toast = nil; withAnimation(.deck) { mode = .scan } } label: {
                     Image(systemName: "barcode.viewfinder").font(.system(size: 26, weight: .medium)).frame(width: 48, height: 48).contentShape(Rectangle())
                 }
                 .buttonStyle(JournalPress()).padding(.trailing, -10).accessibilityLabel("Scan a barcode")
@@ -473,7 +475,7 @@ struct FoodLog: View {
 
     private func ask(_ food: CatalogFood, amount: Double? = nil, unit: FoodLine.Unit = .servings) {
         toast = nil
-        withAnimation(.smooth(duration: 0.25)) {
+        withAnimation(.deck) {
             mode = .day
             portion = Portion(food: food, amount: amount, unit: unit, meal: meal)
             typing = false
@@ -502,21 +504,21 @@ struct FoodLog: View {
         if let id = portion.id {
             guard let before = entries.first(where: { $0["id"] as? String == id }) else { return }
             log.replaceFood(id: id, with: entry)
-            withAnimation(.smooth(duration: 0.25)) { self.portion = nil }
+            withAnimation(.deck) { self.portion = nil }
             say("Changed") { log.replaceFood(id: id, with: before) }
         } else {
             entry["id"] = UUID().uuidString
             add(entry)
             // Logged foods are cached on the phone: there offline, and first in search next time.
             if let food = portion.food { Task.detached { try? await FoodDatabase.shared.remember(food) } }
-            withAnimation(.smooth(duration: 0.25)) { self.portion = nil }
+            withAnimation(.deck) { self.portion = nil }
             startTyping()
         }
     }
 
     private func deleteEntry(_ id: String) {
         guard let (entry, index) = log.removeFood(id: id) else { return }
-        withAnimation(.smooth(duration: 0.25)) { portion = nil }
+        withAnimation(.deck) { portion = nil }
         say("Deleted") { log.restoreFood(entry, at: index) }
     }
 
@@ -527,7 +529,7 @@ struct FoodLog: View {
         toast = nil
         focused = false
         typing = false
-        withAnimation(.smooth(duration: 0.25)) { mode = .make }
+        withAnimation(.deck) { mode = .make }
     }
 
     private func edit(_ id: String) {
@@ -539,17 +541,17 @@ struct FoodLog: View {
         toast = nil
         focused = false
         typing = false
-        withAnimation(.smooth(duration: 0.25)) { mode = .make }
+        withAnimation(.deck) { mode = .make }
     }
 
     private func made(_ food: CatalogFood) {
         query = ""
-        if draft.editing == nil { ask(food) } else { withAnimation(.smooth(duration: 0.25)) { mode = .day }; startTyping() }
+        if draft.editing == nil { ask(food) } else { withAnimation(.deck) { mode = .day }; startTyping() }
     }
 
     private func deleteMine(_ id: String) {
         guard let (food, index) = log.deleteCustomFood(id: id) else { return }
-        withAnimation(.smooth(duration: 0.25)) { mode = .day }
+        withAnimation(.deck) { mode = .day }
         say("Deleted") { log.restoreCustomFood(food, at: index) }
     }
 
@@ -562,7 +564,7 @@ struct FoodLog: View {
 
     private func lookUp(_ code: String) {
         query = code
-        withAnimation(.smooth(duration: 0.25)) { mode = .day }
+        withAnimation(.deck) { mode = .day }
         startTyping()
     }
 
