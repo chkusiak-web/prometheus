@@ -228,7 +228,7 @@ struct JournalPageTitle: View {
     let text: String
     var body: some View {
         Text(text.uppercased()).font(.journal42).foregroundStyle(Journal.text)
-            .lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
+            .lineLimit(1).minimumScaleFactor(0.7).accessibilityLabel(text).accessibilityAddTraits(.isHeader)
     }
 }
 
