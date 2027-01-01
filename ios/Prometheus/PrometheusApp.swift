@@ -52,7 +52,7 @@ private struct PrometheusRootView: View {
     @State private var selection: PrometheusTab = .today
     @State private var hidesTabs = false
     /// The tabs already in the black journal look.
-    private var isBlack: Bool { [.today, .mind, .body].contains(selection) }
+    private var isBlack: Bool { [.today, .mind, .body, .soul].contains(selection) }
     /// The app day rolls at 4 AM. Rebuild the screens when it does, even if the app stays open.
     @State private var appDay = BodyDate.today
     @Environment(\.scenePhase) private var scenePhase
@@ -74,15 +74,13 @@ private struct PrometheusRootView: View {
                     NativeMindView(log: log, hidesTabs: $hidesTabs)
                 } else if selection == .body {
                     NativeBodyView(log: log, hidesTabs: $hidesTabs)
+                } else if selection == .soul {
+                    NativeSoulView(log: log)
                 } else {
                     // Screens never scroll: each tab fits the space above the tab bar, and its one big
                     // element (figure, wheel, sky, flame) takes whatever height is left. Panels may scroll.
                     VStack(alignment: .leading, spacing: Spacing.block) {
-                            switch selection {
-                            case .today, .mind, .body: EmptyView()
-                            case .soul: NativeSoulView(log: log)
-                            case .hero: NativeHeroView(log: log)
-                            }
+                            NativeHeroView(log: log)
                         }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .frame(maxWidth: 520)
@@ -107,9 +105,10 @@ private struct PrometheusRootView: View {
             .onReceive(clock) { _ in checkRollover() }
             .task { Reminders.followBedtime(log) }
             #if DEBUG
-            // Simulator checks: launch with -mind or -body to land on that tab.
+            // Simulator checks: launch with -mind, -body or -soul to land on that tab.
             .task { if UserDefaults.standard.string(forKey: "mind") != nil { selection = .mind } }
             .task { if UserDefaults.standard.string(forKey: "body") != nil { selection = .body } }
+            .task { if UserDefaults.standard.string(forKey: "soul") != nil { selection = .soul } }
             #endif
             .alert("Could not save or load data", isPresented: Binding(get: { log.error != nil }, set: { if !$0 { log.error = nil } })) {
                 Button("OK") { log.error = nil }

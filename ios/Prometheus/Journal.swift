@@ -148,7 +148,7 @@ private struct PencilIcon: Shape {
 
 /// Every button that isn't a whole card: a filled circle, 48 in a header and 72 for the main action.
 struct JournalRound: View {
-    enum Icon { case plan, pencil, symbol(String) }
+    enum Icon { case plan, pencil, triangle, symbol(String) }
 
     let label: String
     let icon: Icon
@@ -165,6 +165,7 @@ struct JournalRound: View {
                 switch icon {
                 case .plan: PlanIcon().stroke(style: StrokeStyle(lineWidth: 2.8, lineCap: .round)).frame(width: 24, height: 24)
                 case .pencil: PencilIcon().stroke(style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round)).frame(width: 40, height: 40)
+                case .triangle: PillarShape("hero").stroke(style: StrokeStyle(lineWidth: 3.3, lineJoin: .round)).frame(width: 38, height: 38)
                 case .symbol(let name): Image(systemName: name).font(.system(size: size == 72 ? 24 : 19, weight: .bold))
                 }
             }

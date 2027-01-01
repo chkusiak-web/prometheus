@@ -100,3 +100,39 @@ enum MindLogic {
     /// A journal page as it's saved.
     static func page(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
+
+// MARK: Soul
+
+enum SoulLogic {
+    /// A quest on today's plan (it has an id), or an idea for one.
+    struct Quest: Equatable {
+        var id: String?
+        var name: String
+        var trait: String?
+        var minutes: Int
+        var start: Int?
+    }
+
+    static func minutes(_ size: String) -> Int { ["S": 15, "M": 30, "L": 60][size] ?? 30 }
+
+    /// How far toward each star the week's shape reaches, against the strongest trait. Empty with nothing to show.
+    static func reach(_ scores: [Double]) -> [Double] {
+        guard let peak = scores.max(), peak > 0 else { return [] }
+        return scores.map { max(0, $0) / peak }
+    }
+
+    /// The quest to show. Planned ones come first, then ideas; once today's are done it rests on nil
+    /// until you ask for another. Skipping goes around.
+    static func pick(planned: [Quest], ideas: [Quest], anyDone: Bool, skips: Int) -> Quest? {
+        var options: [Quest?] = planned + ideas
+        if planned.isEmpty && anyDone { options.insert(nil, at: 0) }
+        return options.isEmpty ? nil : options[skips % options.count]
+    }
+}
+
+extension SoulLogic.Quest {
+    init(block: [String: Any]) {
+        self.init(id: PlanMath.id(block), name: block["name"] as? String ?? "Quest", trait: block["trait"] as? String,
+                  minutes: block["len"] as? Int ?? 30, start: PlanMath.start(block))
+    }
+}

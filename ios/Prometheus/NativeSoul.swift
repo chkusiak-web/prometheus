@@ -1,0 +1,338 @@
+import SwiftUI
+
+// Soul: the week as a star chart with the triangle button in its middle, and a quest on a cream card.
+// The triangle and a trait's quests open in the same place.
+
+struct NativeSoulView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let log: NativeLog
+
+    private enum Screen: Equatable { case chart, triangle, trait(String) }
+
+    @State private var screen = Screen.chart
+    @State private var toast: JournalToast?
+    @State private var traits: Set<String> = []
+    /// How many quests you've skipped past.
+    @State private var skips = 0
+    @State private var completions = 0
+
+    private var today: String { BodyDate.today }
+    private var saved: Set<String> { Set(log.dayMap[today]?["triangle"] as? [String] ?? []) }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            JournalHeader(title, toast: $toast) {
+                if screen != .chart { JournalRound(label: "Close", icon: .symbol("plus"), turned: true, action: close) }
+            }
+            Group {
+                switch screen {
+                case .chart: chart
+                case .triangle: triangle
+                case .trait(let name): TaskPicks(log: log, name: name, pillar: "soul", items: quests(in: name), say: say)
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .padding(.horizontal, Journal.margin).padding(.top, 5)
+        .frame(maxWidth: 520).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Journal.ink.ignoresSafeArea())
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .sensoryFeedback(.success, trigger: completions)
+        .sensoryFeedback(.selection, trigger: traits)
+        #if DEBUG
+        // Simulator checks: launch with -soul and one of these to land there.
+        .task {
+            switch UserDefaults.standard.string(forKey: "soul") {
+            case "triangle": openTriangle(); traits = ["Courage", "Learning", "Creativity"]
+            case "trait": go(.trait("Connection"))
+            default: break
+            }
+        }
+        #endif
+    }
+
+    private var title: String {
+        switch screen {
+        case .chart: "Soul"
+        case .triangle: "Triangle"
+        case .trait(let name): name
+        }
+    }
+
+    private func go(_ next: Screen) { withAnimation(.smooth(duration: 0.3)) { screen = next } }
+
+    private func close() {
+        if screen == .triangle, traits != saved, !traits.isEmpty {
+            let draft = traits
+            say("Not saved") { traits = draft; go(.triangle) }
+        }
+        go(.chart)
+    }
+
+    private func say(_ text: String, undo: @escaping () -> Void) {
+        withAnimation(.smooth(duration: 0.25)) { toast = JournalToast(text: text, undo: undo) }
+    }
+
+    // MARK: The chart
+
+    private var chart: some View {
+        let scores = log.traitScores(today), weakest = log.weakestTrait(today)
+        return VStack(spacing: 0) {
+            ZStack {
+                TraitChart(selected: [], sky: TraitChart.Sky(reach: SoulLogic.reach(NativeLog.soulTraits.map { scores[$0, default: 0] }),
+                                                             weakest: weakest, closed: saved)) { name in
+                    toast = nil
+                    go(.trait(name))
+                }
+                JournalRound(label: saved.count == 3 ? "Change your triangle" : "Trace your triangle", icon: .triangle, size: 72,
+                             fill: Journal.soul, action: openTriangle)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TimelineView(.everyMinute) { _ in card(weakest: weakest) }
+        }
+        .padding(.bottom, 14)
+    }
+
+    private func card(weakest: String?) -> some View {
+        let planned = DayPlan.order(log.blocks(today).filter { $0["pillar"] as? String == "soul" }, now: NativeLog.appMinutes)
+        let done = log.blocks(today).last { $0["pillar"] as? String == "soul" && DayPlan.isDone($0) }
+        let onToday = Set(log.blocks(today).compactMap { $0["name"] as? String })
+        let ideas = weakest.map { trait in
+            log.questRotation(trait).filter { !onToday.contains($0.text) }
+                .map { SoulLogic.Quest(id: nil, name: $0.text, trait: trait, minutes: SoulLogic.minutes($0.size)) }
+        } ?? []
+        let quest = SoulLogic.pick(planned: planned.map(SoulLogic.Quest.init(block:)), ideas: ideas, anyDone: done != nil, skips: skips)
+        let doneTrait = done?["trait"] as? String
+        let trait = quest == nil ? doneTrait : quest?.trait
+        return PillarCard(name: quest?.name ?? "You did it. \(doneTrait.map(TraitChart.short) ?? "Your soul") just grew.",
+                          time: quest?.start.map { Journal.clock($0) } ?? "",
+                          label: trait ?? "Soul",
+                          color: quest != nil && trait == weakest ? Journal.pillar("body") : Journal.soul,
+                          lines: 3) {
+            JournalRound(label: quest.map { "Mark done: " + $0.name } ?? "Quest already done", icon: .symbol("checkmark"), size: 72,
+                         fill: Journal.soul) { if let quest { finish(quest) } }
+                .opacity(quest == nil ? 0.3 : 1).disabled(quest == nil)
+            JournalRound(label: "Another quest", icon: .symbol("chevron.right"), size: 72, fill: Color(hex: "#D8D2C6")) {
+                withAnimation(.smooth(duration: 0.3)) { skips += 1 }
+            }
+        }
+        .id(quest?.name).transition(reduceMotion ? .opacity : .cardUp)
+    }
+
+    private func finish(_ quest: SoulLogic.Quest) {
+        let before = DayPlan.Snapshot(log.root, days: [today]), skipped = skips
+        withAnimation(.smooth(duration: 0.5)) {
+            if let id = quest.id {
+                log.updateBlocks(today) { entries in
+                    guard let i = entries.firstIndex(where: { PlanMath.id($0) == id }) else { return }
+                    entries[i]["done"] = true
+                    entries[i]["doneAt"] = NativeTraining.now
+                }
+            } else {
+                log.addHabit(name: quest.name, pillar: "soul", minutes: quest.minutes, tag: "trait", value: quest.trait ?? "", done: true)
+            }
+            skips = 0
+        }
+        completions += 1
+        say("Done") {
+            withAnimation(.smooth(duration: 0.5)) {
+                _ = log.update { before.restore(&$0) }
+                skips = skipped
+            }
+        }
+    }
+
+    private func quests(in trait: String) -> [(name: String, minutes: Int)] {
+        log.questRotation(trait).map { ($0.text, SoulLogic.minutes($0.size)) }
+    }
+
+    // MARK: The triangle
+
+    private func openTriangle() {
+        traits = saved
+        toast = nil
+        go(.triangle)
+    }
+
+    private var triangle: some View {
+        VStack(spacing: 0) {
+            TraitChart(selected: traits, sky: TraitChart.Sky()) { name in
+                if traits.contains(name) { traits.remove(name) } else if traits.count < 3 { traits.insert(name) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PillarCard(name: traits.isEmpty ? "Which three were you today?"
+                            : NativeLog.soulTraits.filter(traits.contains).map(TraitChart.short).joined(separator: ", "),
+                       time: "", label: "\(traits.count) of 3", color: Journal.soul, lines: 2) {
+                JournalRound(label: "Save triangle", icon: .symbol("checkmark"), size: 72, fill: Journal.soul, action: saveTriangle)
+                    .opacity(traits.count == 3 ? 1 : 0.3).disabled(traits.count != 3)
+            }
+        }
+        .padding(.bottom, 14)
+    }
+
+    private func saveTriangle() {
+        let before = log.dayMap[today]?["triangle"], day = today
+        guard log.updateDay(day, { $0["triangle"] = traits.sorted() }) else { return }
+        completions += 1
+        say("Triangle saved") { log.updateDay(day) { $0["triangle"] = before } }
+        go(.chart)
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
+        self.init(red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
+    }
+}
+
+// MARK: The star chart
+
+/// Twelve traits on a ring. In Close the day it's black on the gold card; on Soul it's a night sky.
+/// Chosen traits close a triangle.
+struct TraitChart: View {
+    /// What the sky shows besides the stars.
+    struct Sky {
+        /// How far out the week's shape goes toward each star, 0 to 1. Empty when there's nothing yet.
+        var reach: [Double] = []
+        var weakest: String?
+        /// Today's saved triangle, traced in white.
+        var closed: Set<String> = []
+    }
+
+    let selected: Set<String>
+    var sky: Sky?
+    let choose: (String) -> Void
+
+    private static let corners = ["King", "Warrior", "Magician", "Lover"]
+    static func short(_ name: String) -> String {
+        ["Blessing others": "Blessing", "Decisive action": "Decisive", "Self-awareness": "Self-aware"][name] ?? name
+    }
+
+    static func spot(_ index: Int, _ radius: CGFloat, around center: CGPoint) -> CGPoint {
+        let angle = Double(index * 30 - 75) * .pi / 180
+        return CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+    }
+
+    private var names: [String] { NativeLog.soulTraits }
+
+    var body: some View {
+        GeometryReader { space in
+            // The sky has the whole screen's width, so its stars sit further out.
+            let size = min(space.size.width, space.size.height * 338 / (sky == nil ? 312 : 346))
+            let scale = size / 338
+            let stars: CGFloat = (sky == nil ? 100 : 126) * scale, arc: CGFloat = (sky == nil ? 139 : 164) * scale
+            let center = CGPoint(x: space.size.width / 2, y: space.size.height / 2)
+            ForEach(Self.corners.indices, id: \.self) { i in
+                let middle = Double(i * 90 - 45)
+                Path { $0.addArc(center: center, radius: arc, startAngle: .degrees(middle - 37), endAngle: .degrees(middle + 37), clockwise: false) }
+                    .stroke(sky == nil ? Journal.ink.opacity(0.35) : Color(hex: "#3A3A3A"), lineWidth: 1)
+                ArcLabel(text: Self.corners[i].uppercased(), center: center, radius: arc + 11 * scale, degrees: middle)
+                    .foregroundStyle(sky == nil ? Journal.ink : Journal.soul)
+            }
+            if let sky {
+                if !sky.reach.isEmpty {
+                    let shape = WeekShape(reach: Reach(sky.reach), radius: stars)
+                    ZStack {
+                        shape.fill(Journal.soul.opacity(0.16))
+                        shape.stroke(Journal.soul.opacity(0.55), lineWidth: 7).blur(radius: 5)
+                        shape.stroke(Journal.soul, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                triangle(sky.closed, stars, center, line: .white, width: 2, fill: 0)
+            }
+            triangle(selected, stars, center, line: sky == nil ? Journal.ink : Journal.soul, width: 2.5, fill: sky == nil ? 0.14 : 0.2)
+            ForEach(names.indices, id: \.self) { i in star(i).position(Self.spot(i, stars, around: center)) }
+        }
+        .animation(.smooth(duration: 0.18), value: selected)
+    }
+
+    @ViewBuilder
+    private func triangle(_ traits: Set<String>, _ radius: CGFloat, _ center: CGPoint, line: Color, width: CGFloat, fill: Double) -> some View {
+        let points = names.indices.filter { traits.contains(names[$0]) }.map { Self.spot($0, radius, around: center) }
+        if points.count > 1 {
+            let shape = Path { $0.addLines(points); if points.count == 3 { $0.closeSubpath() } }
+            shape.fill(line.opacity(points.count == 3 ? fill : 0)).allowsHitTesting(false)
+            shape.stroke(line, style: StrokeStyle(lineWidth: width, lineJoin: .round)).allowsHitTesting(false)
+        }
+    }
+
+    private func star(_ i: Int) -> some View {
+        let name = names[i], on = selected.contains(name), above = i < 3 || i > 8
+        let weak = sky?.weakest == name, strong = sky.map { $0.reach.indices.contains(i) && $0.reach[i] >= 0.8 } ?? false
+        let orange = Journal.pillar("body")
+        let dot = sky == nil ? Journal.ink : weak ? orange : on || strong ? Journal.soul : Journal.bone
+        let word = sky == nil ? Journal.ink : weak ? orange : on ? Journal.soul : Journal.text
+        let ground = sky == nil ? Journal.soul : Journal.ink
+        return Button { choose(name) } label: {
+            Circle().fill(dot).frame(width: on ? 18 : 10, height: on ? 18 : 10)
+                .background { if weak { Circle().fill(orange.opacity(0.35)).frame(width: 26, height: 26).blur(radius: 4) } }
+                .frame(width: 52, height: 48)
+                .overlay(alignment: above ? .top : .bottom) {
+                    Text(Self.short(name)).font(.journal12(on ? 800 : weak ? 700 : 600)).foregroundStyle(word).fixedSize()
+                        // Keeps a line behind the name from running through it.
+                        .shadow(color: ground, radius: 1).shadow(color: ground, radius: 1)
+                        .offset(x: [0: 4, 11: -4, 5: 6, 6: -6][i] ?? 0)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name + (weak ? ", needs the most work" : "")).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The week's shape, pulled toward each star by how much you lived it.
+private struct WeekShape: Shape {
+    var reach: Reach
+    let radius: CGFloat
+    var animatableData: Reach { get { reach } set { reach = newValue } }
+
+    func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        return Path { path in
+            path.addLines(reach.values.enumerated().map { TraitChart.spot($0.offset, radius * (0.35 + 0.65 * $0.element), around: center) })
+            path.closeSubpath()
+        }
+    }
+}
+
+/// A list of numbers SwiftUI can animate between.
+private struct Reach: VectorArithmetic {
+    var values: [Double]
+    init(_ values: [Double]) { self.values = values }
+
+    static var zero: Reach { Reach([]) }
+    var magnitudeSquared: Double { values.reduce(0) { $0 + $1 * $1 } }
+    mutating func scale(by factor: Double) { values = values.map { $0 * factor } }
+    static func + (a: Reach, b: Reach) -> Reach { join(a, b, +) }
+    static func - (a: Reach, b: Reach) -> Reach { join(a, b, -) }
+
+    private static func join(_ a: Reach, _ b: Reach, _ with: (Double, Double) -> Double) -> Reach {
+        Reach((0..<max(a.values.count, b.values.count)).map {
+            with($0 < a.values.count ? a.values[$0] : 0, $0 < b.values.count ? b.values[$0] : 0)
+        })
+    }
+}
+
+/// A word set along a circle, reading left to right on the top and the bottom.
+private struct ArcLabel: View {
+    let text: String
+    let center: CGPoint
+    let radius: CGFloat
+    let degrees: Double
+
+    var body: some View {
+        let letters = Array(text)
+        let step = 11 / Double(radius) * 180 / .pi
+        let bottom = sin(degrees * .pi / 180) > 0
+        ForEach(letters.indices, id: \.self) { i in
+            let away = (Double(i) - Double(letters.count - 1) / 2) * step * (bottom ? -1 : 1)
+            let angle = (degrees + away) * .pi / 180
+            Text(String(letters[i])).font(.journal12(800))
+                .rotationEffect(.degrees(degrees + away + (bottom ? -90 : 90)))
+                .position(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+        }
+        .accessibilityHidden(true).allowsHitTesting(false)
+    }
+}

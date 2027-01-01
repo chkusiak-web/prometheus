@@ -107,7 +107,7 @@
   10000000000000000000002E = {isa = PBXBuildFile; fileRef = 100000000000000000000028;};
   100000000000000000000029 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBodyTools.swift; sourceTree = "<group>";};
   10000000000000000000002F = {isa = PBXBuildFile; fileRef = 100000000000000000000029;};
-  10000000000000000000002A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePillars.swift; sourceTree = "<group>";};
+  10000000000000000000002A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSoul.swift; sourceTree = "<group>";};
   100000000000000000000030 = {isa = PBXBuildFile; fileRef = 10000000000000000000002A;};
   10000000000000000000002B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHero.swift; sourceTree = "<group>";};
   100000000000000000000031 = {isa = PBXBuildFile; fileRef = 10000000000000000000002B;};
