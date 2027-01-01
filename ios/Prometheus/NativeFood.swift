@@ -184,14 +184,23 @@ struct FoodLog: View {
                             Text("Nothing logged yet").font(.journal15()).foregroundStyle(Journal.text).frame(height: 44)
                         }
                     }
-                    .padding(.horizontal, Journal.margin).padding(.bottom, 12)
+                    .padding(.horizontal, Journal.margin)
+                    // Room to bring the last row all the way up while you type.
+                    .padding(.bottom, typing ? 220 : 16)
                 }
                 .scrollDismissesKeyboard(.never)
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 16)
+                    }
+                }
                 .onChange(of: [typing ? 1 : 0, rows(shownMeal).count, query.isEmpty ? 0 : 1, portion == nil ? 0 : 1], initial: true) { _, _ in
                     let rows = rows(shownMeal).count
                     guard typing || portion != nil, rows > 0 else { return }
                     // The last thing logged stays in view above the line.
-                    withAnimation(.smooth(duration: 0.25)) { reader.scrollTo("last", anchor: portion == nil ? .top : .bottom) }
+                    let anchor: UnitPoint = portion == nil ? .top : .bottom
+                    DispatchQueue.main.async { withAnimation(.smooth(duration: 0.25)) { reader.scrollTo("last", anchor: anchor) } }
                 }
             }
             .padding(.top, 6)
@@ -625,7 +634,8 @@ struct Portion {
         self.food = food
         id = nil
         original = [:]
-        units = food.units.map { ($0.0.lowercased(), $0.1) }
+        let units = food.units.map { (name: $0.0.lowercased(), size: $0.1) }
+        self.units = units
         self.meal = meal
         func find(_ names: [String]) -> Int? { units.firstIndex { names.contains($0.name) } }
         if let amount {

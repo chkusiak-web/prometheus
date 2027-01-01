@@ -18,6 +18,8 @@ struct NativeWorkoutView: View {
     /// What the tapes show for the set in hand, saved when it's logged.
     @State private var draft = NativeSet(w: 0, r: 10)
     @State private var draftRest = 60
+    /// The set the tapes were filled for. They start over on the next one.
+    @State private var loaded: [Int] = []
     /// Ending before every set is done.
     @State private var finishing = false
     @State private var choosing: Choosing?
@@ -84,6 +86,7 @@ struct NativeWorkoutView: View {
         guard let set = exercise.sets.first(where: { !$0.done }) else { return }
         draft = set
         draftRest = exercise.restSeconds ?? 0
+        loaded = spot
     }
 
     private static func kind(_ name: String) -> ExerciseKind { NativeTraining.library[name] ?? ExerciseKind(weighted: true) }
@@ -113,10 +116,10 @@ struct NativeWorkoutView: View {
         let muscle = NativeTraining.muscles[exercise.name]?.first
         return VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                CloseUp(muscle: muscle, tints: tints(run, current: index)).padding(.top, 32)
+                CloseUp(muscle: muscle, tints: tints(run, current: index)).padding(.top, 80)
                     .accessibilityHidden(true)
                 HStack(alignment: .top, spacing: 10) {
-                    JournalTitle(text: exercise.name, color: Journal.text, lines: 2).padding(.top, 4)
+                    JournalTitle(text: exercise.name, lines: 2, color: Journal.text).padding(.top, 4)
                         .accessibilityAddTraits(.isHeader)
                     options(run, exercise: exercise)
                     JournalRound(label: "Close", icon: .symbol("plus"), turned: true) { close(nil) }
@@ -124,7 +127,7 @@ struct NativeWorkoutView: View {
                 .padding(.horizontal, Journal.margin)
             }
             .frame(maxHeight: .infinity)
-            tapes(kind).id(spot)
+            tapes(kind).id(loaded)
             SetBars(exercises: run.ex, current: index) { go(to: $0) }.padding(.horizontal, Journal.margin)
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -185,7 +188,7 @@ struct NativeWorkoutView: View {
             if let cardio = kind.cardio {
                 ForEach(cardio.fields, id: \.self) { field in
                     JournalTape(label: field.label, values: field.values, value: field == .rest ? Binding(
-                        get: { Double(draftRest) }, set: { draftRest = Int($0) }) : field.binding($draft), width: cardio == .intervals ? 170 : 130) {
+                        get: { Double(draftRest) }, set: { draftRest = Int($0) }) : field.binding($draft), width: cardio == .intervals ? 145 : 130) {
                         field.words($0)
                     }
                     .frame(height: cardio.fields.count > 2 ? 54 : 72)
@@ -691,10 +694,15 @@ private struct CloseUp: View {
     private var start: CGFloat {
         switch muscle {
         case "Abs", "Obliques", "Lower back", "Hip flexors": 0.16
-        case "Glutes", "Adductors", "Quads", "Hamstrings": 0.34
-        case "Calves", "Shins": 0.5
+        case "Glutes", "Adductors", "Quads", "Hamstrings": 0.43
+        case "Calves", "Shins": 0.68
         default: 0.083
         }
+    }
+
+    /// Legs are shown closer, which leaves the hands out.
+    private var zoom: CGFloat {
+        ["Glutes", "Adductors", "Quads", "Hamstrings", "Calves", "Shins"].contains(muscle ?? "") ? 1.7 : 1
     }
 
     var body: some View {
@@ -705,8 +713,8 @@ private struct CloseUp: View {
             } back: {
                 BodyFigure(back: true, base: Self.base, muscle: Self.muscle, tints: tints)
             }
-            .frame(width: space.size.width, height: space.size.width / BodyFigure.ratio)
-            .offset(y: -start * space.size.width / BodyFigure.ratio)
+            .frame(width: space.size.width * zoom, height: space.size.width * zoom / BodyFigure.ratio)
+            .offset(y: -start * space.size.width * zoom / BodyFigure.ratio)
             .frame(width: space.size.width, height: space.size.height, alignment: .top)
             .clipped()
             .animation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.62), value: muscle)
