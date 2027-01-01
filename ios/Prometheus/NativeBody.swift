@@ -39,7 +39,7 @@ struct NativeBodyView: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .onChange(of: padUp) { _, up in hidesTabs = up }
         .onDisappear { hidesTabs = false }
-        .popupSheet(isPresented: $planOpen) { BodyToolView(log: log, tool: .weight) }
+        .fullScreenCover(isPresented: $planOpen) { WeightGoal(log: log) }
         #if DEBUG
         // Simulator checks: launch with -body and one of these to land there.
         .task {
@@ -663,7 +663,7 @@ private struct SleepCard: View {
 }
 
 /// The last eight weeks as one line, ending at the number you're typing, over the dashed goal.
-private struct WeightLine: View {
+struct WeightLine: View {
     let weeks: [(week: Int, pounds: Double)]
     let now: Double?
     let goal: Double

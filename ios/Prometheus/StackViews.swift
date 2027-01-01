@@ -20,6 +20,20 @@ extension NativeLog {
         return false
     }
 
+    /// Saves a task for later, or takes it back off. Returns the message to show, with its undo.
+    func toggleSaved(_ label: String, pillar: String, source: TaskStack.Source, minutes: Int) -> JournalToast? {
+        let before = root[TaskStack.key]
+        let waiting = stack.first { TaskStack.Source($0["source"]) == source && TaskStack.label($0) == label }.flatMap(TaskStack.id)
+        guard update({ root in
+            var stack = TaskStack.items(root)
+            if let waiting { TaskStack.remove(&stack, id: waiting) } else {
+                TaskStack.add(&stack, label: label, pillar: pillar, source: source, minutes: minutes)
+            }
+            root[TaskStack.key] = stack
+        }) else { return nil }
+        return JournalToast(text: waiting == nil ? "Saved for later" : "Taken off") { self.update { $0[TaskStack.key] = before } }
+    }
+
     /// Whether this task, from this source, is waiting in the stack.
     func isStacked(_ label: String, source: TaskStack.Source) -> Bool {
         stack.contains { TaskStack.Source($0["source"]) == source && TaskStack.label($0) == label }

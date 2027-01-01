@@ -109,6 +109,7 @@ private struct PrometheusRootView: View {
             .task { if UserDefaults.standard.string(forKey: "mind") != nil { selection = .mind } }
             .task { if UserDefaults.standard.string(forKey: "body") != nil { selection = .body } }
             .task { if UserDefaults.standard.string(forKey: "soul") != nil { selection = .soul } }
+            .modifier(SmallPagePreview(log: log))
             #endif
             .alert("Could not save or load data", isPresented: Binding(get: { log.error != nil }, set: { if !$0 { log.error = nil } })) {
                 Button("OK") { log.error = nil }
@@ -226,12 +227,6 @@ extension View {
                 UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
                     .fill(Palette.ink).padding(.horizontal, -16).padding(.bottom, -1000)
             }
-    }
-
-    func prometheusCard(fill: Color = Palette.paper) -> some View {
-        self.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Spacing.card)
-            .background(fill, in: RoundedRectangle(cornerRadius: 18))
     }
 }
 

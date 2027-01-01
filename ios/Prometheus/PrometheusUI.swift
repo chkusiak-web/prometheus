@@ -246,57 +246,6 @@ extension PStepper {
     }
 }
 
-/// A 1–5 chip row with end labels.
-struct PChips: View {
-    let label: String
-    /// Nil until a chip is picked: a scale starts empty unless it has a value.
-    @Binding var value: Int?
-    var range: ClosedRange<Int> = 1...5
-    var low = ""
-    var high = ""
-    var selectedFill: Color = Palette.ink
-    var selectedInk: Color = .white
-    var fill: Color = Palette.bone
-    var ink: Color = Palette.ink
-
-    init(label: String, value: Binding<Int?>, range: ClosedRange<Int> = 1...5, low: String = "", high: String = "",
-         selectedFill: Color = Palette.ink, selectedInk: Color = .white, fill: Color = Palette.bone, ink: Color = Palette.ink) {
-        self.label = label; _value = value; self.range = range; self.low = low; self.high = high
-        self.selectedFill = selectedFill; self.selectedInk = selectedInk; self.fill = fill; self.ink = ink
-    }
-
-    /// For a scale that always has a value.
-    init(label: String, value: Binding<Int>, range: ClosedRange<Int> = 1...5, low: String = "", high: String = "",
-         selectedFill: Color = Palette.ink, selectedInk: Color = .white, fill: Color = Palette.bone, ink: Color = Palette.ink) {
-        self.init(label: label, value: Binding<Int?>(get: { value.wrappedValue }, set: { if let new = $0 { value.wrappedValue = new } }),
-                  range: range, low: low, high: high, selectedFill: selectedFill, selectedInk: selectedInk, fill: fill, ink: ink)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label.uppercased()).font(.prometheusLabel).tracking(0.9).foregroundStyle(ink.opacity(0.6))
-            HStack(spacing: 6) {
-                ForEach(Array(range), id: \.self) { option in
-                    Button { value = option } label: {
-                        Text("\(option)").font(.prometheusHeading)
-                            .foregroundStyle(value == option ? selectedInk : ink)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(value == option ? selectedFill : fill, in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(label) \(option)")
-                    .accessibilityAddTraits(value == option ? .isSelected : [])
-                }
-            }
-            if !low.isEmpty || !high.isEmpty {
-                HStack { Text(low); Spacer(); Text(high) }
-                    .font(.prometheusLabel).foregroundStyle(ink.opacity(0.5))
-            }
-        }
-        .sensoryFeedback(.selection, trigger: value)
-    }
-}
-
 /// Big light numeral with an uppercase tracked label and optional coloured delta.
 struct PStat: View {
     let value: String

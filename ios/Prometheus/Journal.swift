@@ -257,6 +257,113 @@ struct JournalPageTitle: View {
     }
 }
 
+// MARK: Small pages
+
+/// A black page that slides up over a tab: its title, its round buttons, and a close cross.
+struct JournalPage<Buttons: View, Content: View>: View {
+    private let title: String
+    @Binding private var toast: JournalToast?
+    private let close: () -> Void
+    private let buttons: Buttons
+    private let content: Content
+
+    init(_ title: String, toast: Binding<JournalToast?>, close: @escaping () -> Void,
+         @ViewBuilder buttons: () -> Buttons, @ViewBuilder content: () -> Content) {
+        self.title = title
+        _toast = toast
+        self.close = close
+        self.buttons = buttons()
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            JournalHeader(title, toast: $toast) {
+                buttons
+                JournalRound(label: "Close", icon: .symbol("plus"), turned: true, action: close)
+            }
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .foregroundStyle(Journal.bone)
+        .padding(.horizontal, Journal.margin).padding(.top, 5)
+        .frame(maxWidth: 520).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Journal.ink.ignoresSafeArea())
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .preferredColorScheme(.dark)
+    }
+}
+
+extension JournalPage where Buttons == EmptyView {
+    init(_ title: String, toast: Binding<JournalToast?>, close: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.init(title, toast: toast, close: close, buttons: { EmptyView() }, content: content)
+    }
+}
+
+/// Fills the page when there's room, and scrolls when there isn't.
+struct JournalFill<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        GeometryReader { space in
+            ScrollView(showsIndicators: false) { content.frame(minHeight: space.size.height) }
+                .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+        }
+    }
+}
+
+/// A number with a minus and a plus beside it. Hold either to keep going.
+struct JournalStep: View {
+    let name: String
+    let value: String
+    let unit: String
+    /// True for more, false for less.
+    let step: (Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(roomy: name).font(.journal28()).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            button("minus", 48, "Less for \(name)") { step(false) }
+            VStack(spacing: 0) {
+                Text(value).font(.journal28()).monospacedDigit()
+                Text(unit).font(.journal12()).foregroundStyle(Journal.text)
+            }
+            .lineLimit(1).frame(width: 78).accessibilityElement(children: .combine)
+            button("plus", 36, "More for \(name)") { step(true) }
+        }
+        .frame(height: 62)
+        .overlay(alignment: .top) { Rectangle().fill(Journal.rule).frame(height: 1) }
+        .sensoryFeedback(.selection, trigger: value)
+    }
+
+    private func button(_ icon: String, _ width: CGFloat, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 20, weight: .bold)).foregroundStyle(Journal.pillar("body"))
+                .frame(width: width, height: 48).contentShape(Rectangle())
+        }
+        .buttonStyle(JournalPress()).buttonRepeatBehavior(.enabled).accessibilityLabel(label)
+    }
+}
+
+/// On is filled, off is outlined.
+struct JournalSwitch: ToggleStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        Button { withAnimation(.smooth(duration: 0.2)) { configuration.isOn.toggle() } } label: {
+            Capsule().fill(on ? Journal.bone : .clear)
+                .overlay(Capsule().strokeBorder(on ? Journal.bone : Journal.text, lineWidth: 2))
+                .overlay(alignment: on ? .trailing : .leading) {
+                    Circle().fill(on ? Journal.ink : Journal.text).frame(width: 22, height: 22).padding(5)
+                }
+                .frame(width: 54, height: 32).frame(height: 48).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).opacity(enabled ? 1 : 0.4)
+        .sensoryFeedback(.selection, trigger: on)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+}
+
 // MARK: Cards
 
 /// A card's rounded shape and its shadow. Kept behind the content, so the letters cast none.

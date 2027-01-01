@@ -62,7 +62,7 @@ struct NativeWorkoutView: View {
             load()
         }
         .onChange(of: spot) { _, _ in load() }
-        .popupSheet(isPresented: $schedule) { TrainingSchedule(log: log, today: today).preferredColorScheme(.light) }
+        .fullScreenCover(isPresented: $schedule) { TrainingSchedule(log: log, today: today) }
         .confirmationDialog("Discard this workout?", isPresented: $discarding, titleVisibility: .visible) {
             Button("Discard workout", role: .destructive, action: discard)
         }

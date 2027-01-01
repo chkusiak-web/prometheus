@@ -7,6 +7,7 @@ struct NativeHeroView: View {
     @State private var reward = ""
     @State private var goalTarget: GoalTarget?
     @State private var panel: Panel?
+    @State private var settings = false
 
     private struct GoalTarget: Identifiable {
         let id = UUID()
@@ -14,7 +15,7 @@ struct NativeHeroView: View {
     }
 
     private enum Panel: String, Identifiable {
-        case mind = "Mind", body = "Body", soul = "Soul", quest = "Weekly Hero Quest", goals = "Goals", settings = "Settings"
+        case mind = "Mind", body = "Body", soul = "Soul", quest = "Weekly Hero Quest", goals = "Goals"
         var id: Self { self }
     }
 
@@ -51,24 +52,17 @@ struct NativeHeroView: View {
                 Spacer()
                 Button("Goals") { panel = .goals }
                     .buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
-                Button("Settings", systemImage: "gearshape") { panel = .settings }
+                Button("Settings", systemImage: "gearshape") { settings = true }
                     .labelStyle(.iconOnly).buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
             }
             dashboard
         }
+        .fullScreenCover(isPresented: $settings) { SettingsPage(log: log) }
         .popupSheet(item: $panel) { selected in
             Group {
                 switch selected {
                 case .quest: questEditor
                 case .goals: goalsPanel
-                case .settings:
-                    PSheet(kicker: "Hero", title: "Settings") {
-                        RemindersSettings(log: log)
-                        HealthSettings(log: log)
-                        FoodSettings()
-                        StakesSettings(log: log)
-                        BackupView(onImport: log.reload)
-                    }
                 case .mind, .body, .soul: detail(selected)
                 }
             }

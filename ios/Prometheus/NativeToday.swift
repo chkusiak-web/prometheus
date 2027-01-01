@@ -134,7 +134,7 @@ struct NativeTodayView: View {
             }
         }
         #endif
-        .popupSheet(isPresented: $review) { BodyToolView(log: log, tool: .review) }
+        .fullScreenCover(isPresented: $review) { SundayReview(log: log) { toast = $0 } }
         .fullScreenCover(item: $workout) { intent in
             NativeWorkoutView(log: log, intent: intent, startsNow: true) { message in
                 workout = nil

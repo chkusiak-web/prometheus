@@ -839,13 +839,13 @@ struct FoodTargets: View {
                 }
                 .frame(minHeight: 72)
                 ForEach(Self.meals, id: \.self) { name in
-                    row(name, Self.meal(name, log).formatted(), "cal") { up in step(name, up) }
+                    JournalStep(name: name, value: Self.meal(name, log).formatted(), unit: "cal") { up in step(name, up) }
                 }
                 Text(gap == 0 ? "The meals add up to your day" : gap < 0 ? "\((-gap).formatted()) calories too many across your meals"
                      : "\(gap.formatted()) calories not given to a meal yet")
                     .font(.journal15(600)).foregroundStyle(gap < 0 ? Journal.pillar("body") : Journal.text).frame(height: 44)
                 ForEach(Self.macros, id: \.key) { macro in
-                    row(macro.name, "\(Int(Self.grams(macro.key, log).rounded()))g", "\(Self.share(macro.key, log))%") { up in swing(macro.key, up) }
+                    JournalStep(name: macro.name, value: "\(Int(Self.grams(macro.key, log).rounded()))g", unit: "\(Self.share(macro.key, log))%") { up in swing(macro.key, up) }
                 }
             }
             .padding(.bottom, 12)
@@ -860,30 +860,6 @@ struct FoodTargets: View {
             Text(label).font(.journal12()).foregroundStyle(Journal.text)
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private func row(_ name: String, _ value: String, _ unit: String, step: @escaping (Bool) -> Void) -> some View {
-        HStack(spacing: 0) {
-            Text(name).font(.journal28()).lineLimit(1)
-            Spacer(minLength: 0)
-            button("minus", 48, "Less for \(name)") { step(false) }
-            VStack(spacing: 0) {
-                Text(value).font(.journal28()).monospacedDigit()
-                Text(unit).font(.journal12()).foregroundStyle(Journal.text)
-            }
-            .lineLimit(1).frame(width: 78).accessibilityElement(children: .combine)
-            button("plus", 36, "More for \(name)") { step(true) }
-        }
-        .frame(height: 62)
-        .overlay(alignment: .top) { Rectangle().fill(Journal.rule).frame(height: 1) }
-    }
-
-    private func button(_ icon: String, _ width: CGFloat, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 20, weight: .bold)).foregroundStyle(Journal.pillar("body"))
-                .frame(width: width, height: 48).contentShape(Rectangle())
-        }
-        .buttonStyle(JournalPress()).buttonRepeatBehavior(.enabled).accessibilityLabel(label)
     }
 
     private var average: Int? {

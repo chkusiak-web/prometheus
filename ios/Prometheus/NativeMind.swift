@@ -421,7 +421,7 @@ struct TaskPicks: View {
 
     private func row(_ item: (name: String, minutes: Int), first: Bool, small: Bool) -> some View {
         let waiting = log.stack.first { TaskStack.Source($0["source"]) == source && TaskStack.label($0) == item.name }
-        return Button { toggle(item, waiting: waiting.flatMap(TaskStack.id)) } label: {
+        return Button { toggle(item) } label: {
             HStack(spacing: 12) {
                 Text(roomy: item.name, gap: small ? 0 : 3).font(small ? .journal15(700) : .journal28()).multilineTextAlignment(.leading)
                     .lineLimit(small ? 3 : 2).fixedSize(horizontal: false, vertical: true)
@@ -449,15 +449,7 @@ struct TaskPicks: View {
         .padding(.top, first ? 0 : -JournalStrip.tuck)
     }
 
-    private func toggle(_ item: (name: String, minutes: Int), waiting: String?) {
-        let before = log.root[TaskStack.key]
-        guard log.update({ root in
-            var stack = TaskStack.items(root)
-            if let waiting { TaskStack.remove(&stack, id: waiting) } else {
-                TaskStack.add(&stack, label: item.name, pillar: pillar, source: source, minutes: item.minutes)
-            }
-            root[TaskStack.key] = stack
-        }) else { return }
-        say(waiting == nil ? "Saved for later" : "Taken off") { log.update { $0[TaskStack.key] = before } }
+    private func toggle(_ item: (name: String, minutes: Int)) {
+        if let message = log.toggleSaved(item.name, pillar: pillar, source: source, minutes: item.minutes) { say(message.text, message.undo) }
     }
 }
