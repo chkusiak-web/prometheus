@@ -120,8 +120,8 @@ struct SettingsPage: View {
             }
             .frame(height: 68)
             if open {
-                JournalTape(label: name, values: values, value: minutes, width: 150) { Journal.clock(Int($0) % 1440) }
-                    .frame(height: 64).padding(.bottom, 12).transition(.opacity)
+                JournalTape(label: name, values: values, value: minutes, width: 136) { Journal.clock(Int($0) % 1440) }
+                    .frame(height: 64).padding(.horizontal, -Journal.margin).padding(.bottom, 12).transition(.opacity)
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(Journal.rule).frame(height: 1) }

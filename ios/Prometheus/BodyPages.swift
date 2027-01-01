@@ -130,6 +130,9 @@ struct SundayReview: View {
     var body: some View {
         let metrics = log.report(sunday: sunday)
         JournalPage("Sunday review", toast: $toast, close: { dismiss() }) {
+            // The keyboard covers the save button, so this brings it back.
+            if writing { JournalRound(label: "Done writing", icon: .symbol("checkmark")) { writing = false } }
+        } content: {
             JournalFill {
                 VStack(alignment: .leading, spacing: 0) {
                     row("Lifting", "\(metrics["liftingDays"] as? Int ?? 0)", "days", "")
