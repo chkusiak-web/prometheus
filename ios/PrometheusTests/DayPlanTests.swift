@@ -107,6 +107,16 @@ final class DayPlanTests: XCTestCase {
         XCTAssertEqual(PlanMath.start(draft.applied(to: DayPlan.blocks(data, tomorrow)[0])), 600)
     }
 
+    func testACalendarEventWithoutAnIdCanBeRenamedOnce() {
+        let event: [String: Any] = ["name": "Dentist", "event": true, "start": 600, "len": 60]
+        var data = root(tomorrow: [event, block("a", 700), block("any", nil)])
+        XCTAssertEqual(DayPlan.planned(DayPlan.blocks(data, tomorrow)).count, 1, "events and anytime tasks aren't planned time")
+        var draft = DayPlan.Draft(event)
+        draft.name = "Dr. Lee"
+        DayPlan.put(draft.applied(to: event), on: tomorrow, in: &data)
+        XCTAssertEqual(DayPlan.blocks(data, tomorrow).filter(PlanMath.isFixed).compactMap { $0["name"] as? String }, ["Dr. Lee"])
+    }
+
     // MARK: Adding and editing
 
     func testADraftKeepsWhatATaskCountsToward() {

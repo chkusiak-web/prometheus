@@ -37,6 +37,11 @@ enum DayPlan {
         block["pillar"] as? String == "soul" && block["trait"] is String && PlanMath.start(block) == nil
     }
 
+    /// Your own open tasks with a time: what the planner counts.
+    static func planned(_ blocks: [[String: Any]]) -> [[String: Any]] {
+        blocks.filter { !isDone($0) && !PlanMath.isFixed($0) && PlanMath.start($0) != nil }
+    }
+
     /// Today's open tasks in the order their cards stack: what's on now or still to come, then
     /// anytime tasks, then ones whose time has passed.
     static func order(_ blocks: [[String: Any]], now: Int) -> [[String: Any]] {
@@ -217,6 +222,7 @@ enum DayPlan {
         /// The draft written onto a block. Calendar events keep their time.
         func applied(to block: [String: Any]) -> [String: Any] {
             var block = block
+            block["id"] = PlanMath.id(block)
             block["name"] = trimmed
             if block["pillar"] as? String != pillar {
                 // The old pillar's area, trait or workout no longer applies.

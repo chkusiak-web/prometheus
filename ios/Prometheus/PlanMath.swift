@@ -16,7 +16,12 @@ enum PlanMath {
     static func start(_ block: [String: Any]) -> Int? { block["start"] as? Int }
     static func length(_ block: [String: Any]) -> Int { min(maxLength, max(minLength, block["len"] as? Int ?? 30)) }
     static func end(_ block: [String: Any]) -> Int? { start(block).map { $0 + length(block) } }
-    static func id(_ block: [String: Any]) -> String? { block["id"] as? String }
+    /// A calendar event saved without an id still gets a steady one, so the planner can draw it.
+    static func id(_ block: [String: Any]) -> String? {
+        if let id = block["id"] as? String { return id }
+        guard isFixed(block), let start = start(block) else { return nil }
+        return "event-\(start)-\(block["name"] as? String ?? "")"
+    }
 
     /// Calendar events keep their time.
     static func isFixed(_ block: [String: Any]) -> Bool {

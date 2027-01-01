@@ -444,7 +444,7 @@ struct DayPlanner: View {
     // MARK: Bottom
 
     private var bottom: some View {
-        let mine = blocks.filter { !PlanMath.isFixed($0) }
+        let mine = DayPlan.planned(blocks)
         let total = mine.reduce(0) { $0 + PlanMath.length($1) }
         return HStack {
             VStack(alignment: .leading, spacing: 4) {

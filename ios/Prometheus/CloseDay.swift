@@ -41,7 +41,7 @@ struct CloseDay: View {
     private func go(_ to: Int) { withAnimation(.smooth(duration: 0.3)) { step = to } }
 
     private var strips: [JournalStrip] {
-        let count = DayPlan.blocks(log.root, BodyDate.add(today, days: 1)).count
+        let count = DayPlan.planned(DayPlan.blocks(log.root, BodyDate.add(today, days: 1))).count
         let tomorrow = JournalStrip(id: "tomorrow", name: "Tomorrow", value: count == 1 ? "1 task" : "\(count) tasks", action: planTomorrow)
         return step == 1
             ? [JournalStrip(id: "triangle", name: "Triangle", value: "\(traits.count) of 3") { go(2) }, tomorrow]
