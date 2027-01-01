@@ -536,7 +536,7 @@ struct NativeTodayView: View {
             DayPlan.setQuest(quest, on: tomorrow, in: &root)
             guard rating != nil else { return }
             var days = root["days"] as? [String: [String: Any]] ?? [:]
-            var day = days[today] ?? [:]
+            var day = days[today] ?? ["blocks": [[String: Any]]()]
             CloseDayProgress.finish(&day, rating: rating, reflection: day["reflection"] as? String ?? "",
                                     traits: Set(day["triangle"] as? [String] ?? []), now: NativeTraining.now)
             days[today] = day
