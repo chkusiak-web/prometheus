@@ -263,15 +263,15 @@ struct PillarCard<Buttons: View>: View {
     let time: String
     let label: String
     let color: Color
-    /// Set it to hold the card at that many lines, so it doesn't jump between quests.
+    /// Holds the card at that many lines, so it doesn't jump between quests. A long name gets one more.
     var lines: Int?
     @ViewBuilder var buttons: Buttons
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top, spacing: 12) {
-                Text(roomy: name).font(.journal28()).lineLimit(lines ?? 2, reservesSpace: lines != nil)
-                    .minimumScaleFactor(lines == nil ? 1 : 0.75).fixedSize(horizontal: false, vertical: lines == nil)
+                Text(roomy: name).font(.journal28()).lineLimit((lines ?? 1)...((lines ?? 1) + 1))
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if !time.isEmpty { Text(time).font(.journal15(700)).lineLimit(1).layoutPriority(1).padding(.top, 7) }
             }
