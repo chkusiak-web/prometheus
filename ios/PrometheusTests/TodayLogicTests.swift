@@ -1,7 +1,7 @@
 import XCTest
 
-/// The rules behind Today: workouts tick only once sets are logged, the catch-up card,
-/// Close the day keeping its progress, and when the task sheet can add.
+/// The rules behind Today: workouts tick only once sets are logged,
+/// and Close the day keeps its progress.
 final class TodayLogicTests: XCTestCase {
     private let names: Set<String> = ["lower b", "upper a", "run", "walk"]
 
@@ -94,46 +94,5 @@ final class TodayLogicTests: XCTestCase {
         // Saving after the close doesn't bring the step back.
         CloseDayProgress.save(&day, rating: 2, reflection: "", traits: [], step: 2)
         XCTAssertNil(day["closeStep"])
-    }
-
-    // MARK: 5 · Catch up
-
-    func testCatchUpListsEachItemInOrder() {
-        let blocks: [[String: Any]] = [["id": "late", "name": "Read", "start": 600, "len": 30, "done": false]]
-        let items = CatchUp.items(forfeit: true, makeUp: true, blocks: blocks, now: 19 * 60, closed: false)
-        XCTAssertEqual(items, [.forfeit, .makeUp, .missed("late"), .close])
-    }
-
-    func testCatchUpIsEmptyOnAQuietMorning() {
-        let blocks: [[String: Any]] = [["id": "a", "name": "Read", "start": 600, "len": 30, "done": false]]
-        XCTAssertEqual(CatchUp.items(forfeit: false, makeUp: false, blocks: blocks, now: 8 * 60, closed: false), [])
-    }
-
-    func testAMissedTaskIsOnlyFlaggedWhenNothingIsStillToCome() {
-        let blocks: [[String: Any]] = [
-            ["id": "past", "name": "Read", "start": 600, "len": 30, "done": false],
-            ["id": "later", "name": "Gym", "start": 1000, "len": 60, "done": false],
-        ]
-        let next = CatchUp.next(blocks, now: 700)
-        XCTAssertEqual(next.flatMap { PlanMath.id($0.block) }, "later")
-        XCTAssertEqual(next?.missed, false)
-        XCTAssertEqual(CatchUp.items(forfeit: false, makeUp: false, blocks: blocks, now: 700, closed: false), [])
-        XCTAssertEqual(CatchUp.items(forfeit: false, makeUp: false, blocks: blocks, now: 1100, closed: true), [.missed("later")])
-    }
-
-    func testCloseTheDayJoinsFromSixPMUntilClosed() {
-        XCTAssertEqual(CatchUp.items(forfeit: false, makeUp: false, blocks: [], now: 18 * 60 - 1, closed: false), [])
-        XCTAssertEqual(CatchUp.items(forfeit: false, makeUp: false, blocks: [], now: 18 * 60, closed: false), [.close])
-        XCTAssertEqual(CatchUp.items(forfeit: false, makeUp: false, blocks: [], now: 20 * 60, closed: true), [])
-    }
-
-    // MARK: 7 · Task sheet
-
-    func testATaskCanBeAddedWithANameAndAPillar() {
-        XCTAssertEqual(TaskDraft.defaultMinutes, 30)
-        XCTAssertTrue(TaskDraft.ready(name: "Call mum", pillar: "todo"))
-        XCTAssertTrue(TaskDraft.ready(name: "Read", pillar: "mind"))
-        XCTAssertFalse(TaskDraft.ready(name: "   ", pillar: "mind"))
-        XCTAssertFalse(TaskDraft.ready(name: "Read", pillar: nil))
     }
 }

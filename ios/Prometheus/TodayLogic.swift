@@ -1,7 +1,7 @@
 import Foundation
 
-// Rules behind Today, kept apart from how it looks: which blocks are workouts, what goes in the
-// catch-up card, how Close the day keeps its progress, and when the task sheet can add.
+// Rules behind Today, kept apart from how it looks: which blocks are workouts and how
+// Close the day keeps its progress.
 
 /// Body blocks that are workouts. Ticking one opens the workout to log sets; finishing the
 /// workout ticks it. Closing without logging leaves it unticked, so Today and Body agree.
@@ -49,35 +49,6 @@ struct WorkoutIntent: Identifiable, Equatable {
     var id: String { blockId }
 }
 
-/// What Today shows above the schedule. Anything to catch up on (yesterday's forfeit, the
-/// make-up task, a task whose time has passed, closing the day) goes in one card, one at a time,
-/// so the schedule keeps its room.
-enum CatchUp {
-    enum Item: Equatable { case forfeit, makeUp, missed(String), close }
-
-    /// The next open task: the next one still to come, else one with no time yet, else the last one
-    /// whose time has passed (flagged missed).
-    static func next(_ blocks: [[String: Any]], now: Int) -> (block: [String: Any], missed: Bool)? {
-        let open = blocks.filter { $0["done"] as? Bool != true }
-        if let upcoming = open.first(where: { block in
-            guard let start = block["start"] as? Int else { return false }
-            return start + (block["len"] as? Int ?? 30) > now
-        }) { return (upcoming, false) }
-        if let untimed = open.first(where: { !($0["start"] is Int) }) { return (untimed, false) }
-        return open.last.map { ($0, true) }
-    }
-
-    /// In the order they're shown: forfeit, make-up task, missed task, then Close the day from 6 PM.
-    static func items(forfeit: Bool, makeUp: Bool, blocks: [[String: Any]], now: Int, closed: Bool) -> [Item] {
-        var items: [Item] = []
-        if forfeit { items.append(.forfeit) }
-        if makeUp { items.append(.makeUp) }
-        if let next = next(blocks, now: now), next.missed, let id = PlanMath.id(next.block) { items.append(.missed(id)) }
-        if now >= 18 * 60 && !closed { items.append(.close) }
-        return items
-    }
-}
-
 /// Close the day keeps each answer as you leave its step, so closing early loses nothing.
 enum CloseDayProgress {
     /// The answers so far, and the step to reopen at (1 rating, 2 triangle, 3 tomorrow's plan).
@@ -100,14 +71,5 @@ enum CloseDayProgress {
     static func resumeStep(_ day: [String: Any]) -> Int {
         guard day["closedAt"] == nil, let step = day["closeStep"] as? Int else { return 1 }
         return min(3, max(1, step))
-    }
-}
-
-/// The task sheet: a name and a pillar are enough; area is optional and length starts at 30.
-enum TaskDraft {
-    static let defaultMinutes = 30
-
-    static func ready(name: String, pillar: String?) -> Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pillar != nil
     }
 }

@@ -2,7 +2,7 @@ import SwiftUI
 import UserNotifications
 
 // Local reminders only (no push): 8 AM plan/review, a check-in nudge every 3 waking hours with
-// four one-tap mood buttons, and 9 PM Close the day. Settings live in root["reminders"].
+// four one-tap mood buttons, and Close the day an hour before bed. Settings live in root["reminders"].
 
 enum Reminders {
     static let checkInCategory = "CHECKIN"
@@ -46,6 +46,15 @@ enum Reminders {
         case .denied: return false
         default: return (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         }
+    }
+
+    /// "Close the day" comes an hour before bed, when Today offers it. Moves the saved reminder there.
+    static func followBedtime(_ log: NativeLog) {
+        var settings = Settings(log.root["reminders"] as? [String: Any])
+        let minutes = DayPlan.windDown(log.root) % 1440
+        guard settings.closeMinutes != minutes, log.root["reminders"] != nil else { return }
+        settings.closeMinutes = minutes
+        if log.update({ $0["reminders"] = settings.dictionary }) { schedule(settings) }
     }
 
     /// Replaces every Prometheus reminder with the ones the settings ask for.
@@ -117,7 +126,8 @@ struct RemindersSettings: View {
             PSectionLabel(text: "Reminders")
             toggle("Morning plan", isOn: $settings.morning, minutes: $settings.morningMinutes)
             toggle("Check-in nudges", meta: "11 AM, 2, 5 and 8 PM · tap a mood", isOn: $settings.checkIns)
-            toggle("Close the day", isOn: $settings.close, minutes: $settings.closeMinutes)
+            time("Bedtime", minutes: Binding(get: { DayPlan.bedtime(log.root) % 1440 }, set: setBedtime))
+            toggle("Close the day", meta: "An hour before bed, " + TodayFormat.time(DayPlan.windDown(log.root)), isOn: $settings.close)
             if denied {
                 Text("Notifications are off for Prometheus. Turn them on in iPhone Settings › Notifications.")
                     .font(.prometheusCaption).foregroundStyle(Palette.ember)
@@ -138,20 +148,31 @@ struct RemindersSettings: View {
                 }
             }.tint(Palette.ember)
             if let minutes, isOn.wrappedValue {
-                DatePicker("Time", selection: Binding(get: {
-                    Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: Date()) ?? Date()
-                }, set: { date in
-                    let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-                    minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+                time("Time", minutes: Binding(get: { minutes.wrappedValue }, set: { value in
+                    minutes.wrappedValue = value
                     save(askFirst: false)
-                }), displayedComponents: .hourAndMinute)
-                .font(.prometheusSmall)
+                }))
             }
         }
         .padding(.vertical, 6)
     }
 
+    private func time(_ title: String, minutes: Binding<Int>) -> some View {
+        DatePicker(title, selection: Binding(get: {
+            Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: Date()) ?? Date()
+        }, set: { minutes.wrappedValue = BodyDate.minutes($0) }), displayedComponents: .hourAndMinute)
+        .font(.prometheusSmallSemibold)
+    }
+
+    /// Bedtime sets when Close the day shows up, where the planner's day ends, and this reminder.
+    private func setBedtime(_ minutes: Int) {
+        log.update { $0["bedtime"] = minutes }
+        Reminders.followBedtime(log)
+        settings = Reminders.Settings(log.root["reminders"] as? [String: Any])
+    }
+
     private func save(askFirst: Bool) {
+        settings.closeMinutes = DayPlan.windDown(log.root) % 1440
         let next = settings
         Task { @MainActor in
             if askFirst, !(await Reminders.requestPermission()) {

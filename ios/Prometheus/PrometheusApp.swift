@@ -53,6 +53,7 @@ private struct PrometheusRootView: View {
     @State private var log = NativeLog()
     @State private var selection: PrometheusTab = .today
     @State private var bodyTool: BodyTool?
+    @State private var hidesTabs = false
     /// The app day rolls at 4 AM. Rebuild the screens when it does, even if the app stays open.
     @State private var appDay = BodyDate.today
     @Environment(\.scenePhase) private var scenePhase
@@ -69,7 +70,7 @@ private struct PrometheusRootView: View {
         NavigationStack {
             Group {
                 if selection == .today {
-                    NativeTodayView(log: log)
+                    NativeTodayView(log: log, hidesTabs: $hidesTabs)
                 } else {
                     // Screens never scroll: each tab fits the space above the tab bar, and its one big
                     // element (figure, wheel, sky, flame) takes whatever height is left. Panels may scroll.
@@ -91,9 +92,10 @@ private struct PrometheusRootView: View {
                 }
             }
             .foregroundStyle(Palette.ink)
-            .background(Palette.bone.ignoresSafeArea())
+            .background((selection == .today ? Journal.ink : Palette.bone).ignoresSafeArea())
+            .preferredColorScheme(selection == .today ? .dark : nil)
             .stackToast(bottom: 64)
-            .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if !hidesTabs { tabBar } }
             .toolbar(.hidden, for: .navigationBar)
             .id(appDay)
             .onChange(of: selection) { _, _ in log.reload() }
@@ -102,6 +104,7 @@ private struct PrometheusRootView: View {
                 if phase == .active { log.reload(); checkRollover(); Task { await Health.sync(log) } }
             }
             .onReceive(clock) { _ in checkRollover() }
+            .task { Reminders.followBedtime(log) }
             #if DEBUG
             // Simulator checks: launch with -openFood to land on the food screen.
             .task { if CommandLine.arguments.contains("-openFood") { selection = .body; eating = true } }
@@ -318,75 +321,27 @@ private struct PrometheusRootView: View {
     }
 
 
-    /// Soul and Hero end in a full-bleed ink card, so their bar flips to cream over it.
-    private var creamBar: Bool { selection == .soul || selection == .hero }
-
+    /// Shapes only: the tab you're on is filled.
     private var tabBar: some View {
         HStack(spacing: 0) {
             ForEach(PrometheusTab.allCases) { tab in
-                Button {
-                    selection = tab
-                } label: {
-                    TabGlyph(tab: tab)
-                        .strokeBorder(selection == tab ? .white : creamBar ? Palette.ink : Palette.stone, lineWidth: 1.8)
-                        .frame(width: 24, height: 24)
-                        .frame(width: 48, height: 44)
-                        .background(selection == tab ? Palette.ember : .clear, in: Capsule())
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
+                let on = selection == tab, shape = PillarShape(tab.rawValue.lowercased())
+                Button { selection = tab } label: {
+                    shape.fill(on ? Journal.bone : .clear)
+                        .overlay(shape.stroke(on ? Journal.bone : Journal.muted, style: StrokeStyle(lineWidth: 1.7, lineJoin: .round)))
+                        .frame(width: 26, height: 26)
+                        .frame(maxWidth: .infinity, minHeight: 49).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tab.rawValue)
-                .accessibilityAddTraits(selection == tab ? .isSelected : [])
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(6)
-        .background(creamBar ? Palette.bone : Palette.ink, in: Capsule())
-        .frame(maxWidth: 488)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
-        .frame(maxWidth: .infinity)
-        .background((creamBar ? Palette.ink : selection == .today ? Color.clear : Palette.bone).ignoresSafeArea(edges: .bottom))
+        .frame(maxWidth: 488).frame(maxWidth: .infinity)
+        .overlay(alignment: .top) { Rectangle().fill(Color(hex: "#1C1C1C")).frame(height: 1) }
+        .background(Journal.ink.ignoresSafeArea(edges: .bottom))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tabs")
-    }
-}
-
-private struct TabGlyph: InsettableShape {
-    let tab: PrometheusTab
-    var insetAmount: CGFloat = 0
-
-    func path(in rect: CGRect) -> Path {
-        let box = rect.insetBy(dx: insetAmount, dy: insetAmount)
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: box.minX + box.width * x / 24, y: box.minY + box.height * y / 24)
-        }
-
-        switch tab {
-        case .mind:
-            return Path(ellipseIn: CGRect(origin: point(4.5, 4.5), size: CGSize(width: box.width * 15 / 24, height: box.height * 15 / 24)))
-        case .body:
-            return Path(CGRect(origin: point(5, 5), size: CGSize(width: box.width * 14 / 24, height: box.height * 14 / 24)))
-        case .today:
-            return polygon([point(4, 6), point(20, 6), point(12, 20)])
-        case .soul:
-            return polygon([point(12, 3.5), point(20.5, 12), point(12, 20.5), point(3.5, 12)])
-        case .hero:
-            return polygon([point(12, 4), point(20.5, 19), point(3.5, 19)])
-        }
-    }
-
-    func inset(by amount: CGFloat) -> Self {
-        var copy = self
-        copy.insetAmount += amount
-        return copy
-    }
-
-    private func polygon(_ points: [CGPoint]) -> Path {
-        Path { path in
-            path.addLines(points)
-            path.closeSubpath()
-        }
     }
 }
 

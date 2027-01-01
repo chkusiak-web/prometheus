@@ -37,41 +37,6 @@ final class TaskStackTests: XCTestCase {
         XCTAssertEqual(stack.count, 5)
     }
 
-    func testPlaceGoesToTheNextFreeSlotAndLeavesTheStack() {
-        var stack: [[String: Any]] = []
-        TaskStack.add(&stack, label: "Meditate", pillar: "mind", source: .mind(area: "Calm"), minutes: 30, id: "m")
-        var day = [block("a", 600, 60), block("b", 660, 15)]
-        XCTAssertTrue(TaskStack.place(&stack, id: "m", into: &day, from: 600))
-        XCTAssertTrue(stack.isEmpty)
-        let placed = day.first { $0["id"] as? String == "m" }
-        XCTAssertEqual(placed?["start"] as? Int, 675, "after a (10–11) and b (11–11:15)")
-        XCTAssertEqual(placed?["len"] as? Int, 30)
-        XCTAssertEqual(placed?["area"] as? String, "Calm", "keeps its source tag, so it counts")
-        XCTAssertEqual(placed?["done"] as? Bool, false)
-        // Placing again does nothing: it's no longer on the stack.
-        XCTAssertFalse(TaskStack.place(&stack, id: "m", into: &day, from: 600))
-    }
-
-    func testPlaceAtATimeSnapsAndCascadesButNeverMovesACalendarEvent() {
-        var stack: [[String: Any]] = []
-        TaskStack.add(&stack, label: "Lift", pillar: "body", source: .workout(session: 3), minutes: 60, id: "w")
-        var day = [block("a", 540, 30), block("cal", 600, 60, fixed: true)]
-        XCTAssertTrue(TaskStack.place(&stack, id: "w", into: &day, at: 537))
-        let starts = Dictionary(uniqueKeysWithValues: day.map { ($0["id"] as! String, $0["start"] as! Int) })
-        XCTAssertEqual(starts["w"], 540, "snapped to 9:00")
-        XCTAssertEqual(starts["cal"], 600, "the calendar event stays")
-        XCTAssertEqual(starts["a"], 660, "a is pushed past the event")
-    }
-
-    func testNoRoomLeavesEverythingAsItWas() {
-        var stack: [[String: Any]] = []
-        TaskStack.add(&stack, label: "Late", pillar: "todo", source: .custom, minutes: 60, id: "x")
-        var day = [block("night", 1560, 120)]
-        XCTAssertFalse(TaskStack.place(&stack, id: "x", into: &day, from: 1560))
-        XCTAssertEqual(stack.count, 1)
-        XCTAssertEqual(day.count, 1)
-    }
-
     func testRemove() {
         var stack: [[String: Any]] = []
         TaskStack.add(&stack, label: "One", pillar: "todo", source: .custom, minutes: 15, id: "1")
@@ -114,33 +79,6 @@ final class TaskStackTests: XCTestCase {
         XCTAssertEqual(PlanMath.planStart(now: 13 * 60 + 7), 13 * 60 + 15)
         XCTAssertEqual(PlanMath.planStart(now: 13 * 60 + 15), 13 * 60 + 15, "already on a quarter hour")
         XCTAssertEqual(PlanMath.planStart(now: 1440 + 50), 1440 + 60, "after midnight stays in the same app day")
-    }
-
-    func testPlacingIntoTodayUsesTheNextFreeSlotAfterNow() {
-        var stack: [[String: Any]] = []
-        TaskStack.add(&stack, label: "Read", pillar: "mind", source: .mind(area: "Reading"), minutes: 30, id: "r")
-        TaskStack.add(&stack, label: "Call", pillar: "todo", source: .custom, minutes: 15, id: "c")
-        // A free morning before now, a calendar event right after now, and a done block.
-        var today = [block("gym", 7 * 60, 60), block("cal", 13 * 60 + 15, 45, fixed: true)]
-        today[0]["done"] = true
-        let now = PlanMath.planStart(now: 13 * 60 + 2)   // 1:15 PM
-        XCTAssertTrue(TaskStack.place(&stack, id: "r", into: &today, from: now))
-        XCTAssertEqual(today.first { $0["id"] as? String == "r" }?["start"] as? Int, 14 * 60,
-                       "not in the free morning: the first gap after now, once the event ends")
-        XCTAssertEqual(today.first { $0["id"] as? String == "cal" }?["start"] as? Int, 13 * 60 + 15)
-        XCTAssertEqual(stack.compactMap(TaskStack.id), ["c"], "the placed task left the stack")
-        XCTAssertEqual(TaskStack.freeSlot(in: today, length: 15, from: now), 14 * 60 + 30)
-        XCTAssertEqual(PlanMath.nextSlot(in: today, from: now), 14 * 60 + 30, "the marker moves to the next free quarter hour")
-    }
-
-    func testSavingAPlanTakesPlacedTasksOffTheStack() {
-        var stack: [[String: Any]] = []
-        TaskStack.add(&stack, label: "One", pillar: "todo", source: .custom, minutes: 15, id: "1")
-        TaskStack.add(&stack, label: "Two", pillar: "body", source: .workout(session: 1), minutes: 45, id: "2")
-        TaskStack.add(&stack, label: "Three", pillar: "mind", source: .mind(area: "Calm"), minutes: 30, id: "3")
-        let plan = [block("x", 600, 30), TaskStack.block(from: stack[1], start: 660)]
-        XCTAssertEqual(TaskStack.unplaced(stack, plan: plan).compactMap(TaskStack.id), ["1", "3"])
-        XCTAssertEqual(TaskStack.unplaced(stack, plan: []).count, 3, "nothing placed, nothing leaves")
     }
 
     func testYourOwnTaskCountsTowardsItsSubcategory() {

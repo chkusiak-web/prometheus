@@ -423,7 +423,7 @@ struct NativeSoulView: View {
                 ActivitySheet(log: log, name: trait, pillar: "soul", templates: quests)
             }
         }
-        .popupSheet(isPresented: $triangle) { CloseDayView(log: log, triangleOnly: true) }
+        .popupSheet(isPresented: $triangle) { SoulCheckIn(log: log) }
     }
     private func questCard(title: String, name: String, done: @escaping () -> Void, skip: @escaping () -> Void,
                            stacked: Bool = false, stack: (() -> Void)? = nil) -> some View {
@@ -442,106 +442,23 @@ struct NativeSoulView: View {
 
 }
 
-struct CloseDayView: View {
+/// Soul's check-in: the three traits you lived today.
+struct SoulCheckIn: View {
     @Environment(\.dismiss) private var dismiss
     let log: NativeLog
-    var triangleOnly = false
-    /// Empty until you pick one: nothing is answered for you.
-    @State private var rating: Int?
     @State private var traits: Set<String> = []
-    @State private var stage = 1
-    @State private var reflection = ""
-
-    private var onTriangle: Bool { triangleOnly || stage == 2 }
-    private var fill: Color { stage == 1 && !triangleOnly ? Color(hex: "#2F5BEA") : Palette.ink }
-    private let ink: Color = .white
-    private let traitsInOrder = ["Order", "Purpose", "Blessing others", "Discipline", "Courage", "Decisive action",
-                                 "Learning", "Self-awareness", "Mastery", "Connection", "Presence", "Creativity"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if stage <= 2 || triangleOnly {
-                HStack {
-                    Text(triangleOnly ? "SOUL CHECK-IN" : "CLOSE THE DAY · \(stage) OF 3").font(.prometheusLabel)
-                    Spacer()
-                    PCloseButton(ink: .white) { dismiss() }
-                }
-            }
-            if onTriangle { triangle }
-            else if stage == 1 { evening }
-            else if stage == 3 {
-                // Step 3 is the Plan tomorrow screen; its Lock it in also saves the rating and triangle.
-                PlanTomorrowView(log: log, closing: true, onBack: { stage = 2; saveProgress() },
-                                 beforeSave: { root in closeFields(&root) }, onLocked: { stage = 6 })
-            }
-            else { sleepWell }
-        }
-        .padding(16).foregroundStyle(ink).tint(ink)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(fill.ignoresSafeArea())
-        .preferredColorScheme(ink == .white ? .dark : .light)
-        .animation(.smooth(duration: 0.25), value: stage)
-        .onAppear {
-            let day = log.dayMap[BodyDate.today] ?? [:]
-            rating = (day["rating"] as? Int).map { min(5, max(1, $0)) }
-            traits = Set(day["triangle"] as? [String] ?? [])
-            reflection = day["reflection"] as? String ?? ""
-            // Pick up where you stopped.
-            if !triangleOnly { stage = CloseDayProgress.resumeStep(day) }
-        }
-        // Closing early keeps what you've done so far.
-        .onDisappear { if stage < 6 { saveProgress() } }
-    }
-
-    /// The trait lived least over the last 30 days; the soul prompt asks about it.
-    private var weakestTrait: String {
-        let recent = (0..<30).flatMap { log.blocks(BodyDate.add(BodyDate.today, days: -$0)) }
-        let counts = traitsInOrder.map { name in
-            recent.filter { $0["trait"] as? String == name && $0["done"] as? Bool == true }.count
-              + (0..<30).filter { (log.dayMap[BodyDate.add(BodyDate.today, days: -$0)]?["triangle"] as? [String])?.contains(name) == true }.count
-        }
-        return traitsInOrder[counts.firstIndex(of: counts.min() ?? 0) ?? 4]
-    }
-
-    private var evening: some View {
-        Group {
-            Text("DID YOU LIVE FULLY TODAY?")
-                .font(Archivo.display(60))
-                .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 0) {
-                ForEach(1...5, id: \.self) { value in
-                    Button { rating = value } label: {
-                        Text("\(value)").font(.prometheusStat(30))
-                            .foregroundStyle(rating == value ? Color(hex: "#2F5BEA") : .white)
-                            .frame(width: 58, height: 58)
-                            .background(rating == value ? .white : .white.opacity(0.16), in: Circle())
-                            .frame(maxWidth: .infinity)
-                    }.buttonStyle(.plain)
-                        .accessibilityLabel("\(value) of 5")
-                        .accessibilityAddTraits(rating == value ? .isSelected : [])
-                }
-            }
-            .sensoryFeedback(.selection, trigger: rating)
             HStack {
-                Text("Not at all")
+                Text("SOUL CHECK-IN").font(.prometheusLabel)
                 Spacer()
-                Text("Completely")
-            }.font(.prometheus(13, .semibold)).opacity(0.75)
-            Text("SOUL PROMPT · OPTIONAL").font(.prometheusLabel).tracking(0.9).opacity(0.7).padding(.top, 8)
-            TextField("Where did \(weakestTrait) show up today?", text: $reflection, axis: .vertical)
-                .lineLimit(6...12).font(.prometheusBody).padding(14)
-                .frame(maxHeight: .infinity, alignment: .topLeading)
-                .background(.black.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
-            PPrimaryButton(title: "Done", fill: .white, ink: Palette.ink, enabled: rating != nil) { stage = 2; saveProgress() }
-        }
-    }
-
-    private var triangle: some View {
-        Group {
+                PCloseButton(ink: .white) { dismiss() }
+            }
             Text("WHO DID YOU EMBODY TODAY?").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
             Text("Choose three stars to close the triangle.")
                 .font(.prometheusBody).foregroundStyle(Palette.stone)
-            SoulSky(names: traitsInOrder, selected: traits, counts: Array(repeating: 0, count: traitsInOrder.count), allLabels: true) { name in
+            SoulSky(names: NativeLog.soulTraits, selected: traits, counts: Array(repeating: 0, count: NativeLog.soulTraits.count), allLabels: true) { name in
                 if traits.contains(name) { traits.remove(name) }
                 else if traits.count < 3 { traits.insert(name) }
             }.frame(maxWidth: 350).frame(maxWidth: .infinity)
@@ -549,61 +466,17 @@ struct CloseDayView: View {
             HStack(spacing: Spacing.block) {
                 Button("Redraw") { traits.removeAll() }.buttonStyle(PrometheusPill(fill: Palette.charcoal))
                 Spacer()
-                // Round Done / Skip pair; inverted (white) because this screen is ink.
                 PRoundAction(label: "Done", systemImage: PRoundAction.done, fill: .white, ink: Palette.ink) {
-                    if triangleOnly { save() } else { stage = 3; saveProgress() }
+                    if log.updateDay(BodyDate.today, { $0["triangle"] = traits.sorted() }) { dismiss() }
                 }
                 .disabled(traits.count != 3).opacity(traits.count == 3 ? 1 : 0.4)
-                if !triangleOnly {
-                    PRoundAction(label: "Skip", systemImage: PRoundAction.skip, fill: .white.opacity(0.18), ink: .white) { stage = 3; saveProgress() }
-                }
             }
         }
-    }
-
-    private var sleepWell: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Spacer()
-            VStack(alignment: .leading, spacing: -16) {
-                Text("SLEEP")
-                Text("WELL.")
-            }
-            .font(Archivo.display(72))
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-            PPrimaryButton(title: "Go to home", fill: .white, ink: Palette.ink) { dismiss() }
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// Today's close: triangle always; rating, reflection and close time for the full close.
-    private func closeFields(_ root: inout [String: Any]) {
-        let today = BodyDate.today
-        var days = root["days"] as? [String: [String: Any]] ?? [:]
-        var day = days[today] ?? ["blocks": [[String: Any]]()]
-        if triangleOnly { day["triangle"] = traits.sorted() }
-        else { CloseDayProgress.finish(&day, rating: rating, reflection: reflection, traits: traits, now: NativeTraining.now) }
-        days[today] = day
-        root["days"] = days
-    }
-
-    /// Saves what's answered so far and the step you're on, so closing early loses nothing.
-    private func saveProgress() {
-        guard !triangleOnly else { return }
-        let today = BodyDate.today
-        log.update { root in
-            var days = root["days"] as? [String: [String: Any]] ?? [:]
-            var day = days[today] ?? ["blocks": [[String: Any]]()]
-            CloseDayProgress.save(&day, rating: rating, reflection: reflection, traits: traits, step: stage)
-            days[today] = day
-            root["days"] = days
-        }
-    }
-
-    private func save() {
-        if log.update({ closeFields(&$0) }) {
-            if triangleOnly { dismiss() } else { stage = 6 }
-        }
+        .padding(16).foregroundStyle(.white).tint(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Palette.ink.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .onAppear { traits = Set(log.dayMap[BodyDate.today]?["triangle"] as? [String] ?? []) }
     }
 }
 
