@@ -161,7 +161,7 @@ struct WordPicker: View {
             // The comb runs wider than the page's margins.
             .padding(.horizontal, -Journal.margin)
             HStack(spacing: 12) {
-                Text((feeling.word ?? "Pick a word").uppercased()).font(.journal42).foregroundStyle(color)
+                Text(roomy: (feeling.word ?? "Pick a word").uppercased(), gap: 4).font(.journal42).foregroundStyle(color)
                     .lineLimit(1).minimumScaleFactor(0.6).opacity(feeling.word == nil ? 0.7 : 1)
                 Spacer(minLength: 0)
                 JournalRound(label: "Save check-in", icon: .symbol("checkmark"), size: 72, action: save)

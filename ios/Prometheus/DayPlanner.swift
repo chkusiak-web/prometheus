@@ -267,7 +267,7 @@ struct DayPlanner: View {
     private func face(name: String, start: Int, length: Int, fill: Color?, shared: Int, time: String) -> some View {
         let short = length < 30
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(name).font(short || shared > 2 ? .journal15(800) : .journal28()).lineLimit(1).truncationMode(.tail)
+            Text(roomy: name).font(short || shared > 2 ? .journal15(800) : .journal28()).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
             if !time.isEmpty { Text(time).font(.journal15(600)).lineLimit(1).layoutPriority(1) }
         }
@@ -450,7 +450,7 @@ struct DayPlanner: View {
         let total = mine.reduce(0) { $0 + PlanMath.length($1) }
         return HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text(mine.count == 1 ? "1 task" : "\(mine.count) tasks").font(.journal28())
+                Text(roomy: mine.count == 1 ? "1 task" : "\(mine.count) tasks").font(.journal28())
                 Text(total == 0 ? "Nothing planned yet" : Journal.length(total) + " planned").font(.journal15())
             }
             .foregroundStyle(Journal.text).accessibilityElement(children: .combine)

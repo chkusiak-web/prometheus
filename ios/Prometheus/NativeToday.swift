@@ -302,7 +302,7 @@ struct NativeTodayView: View {
             }
             Rectangle().fill(Color(hex: "#3A3A3A")).frame(height: 1)
             HStack {
-                Text(blocks.isEmpty ? "Plan the day" : "Close the day").font(.journal28())
+                Text(roomy: blocks.isEmpty ? "Plan the day" : "Close the day").font(.journal28())
                 Spacer(minLength: 0)
                 JournalRound(label: blocks.isEmpty ? "Plan the day" : "Close the day", icon: .symbol("chevron.right"), size: 72) {
                     if blocks.isEmpty { openPlanner(evening ? tomorrow : today) } else { openClose() }
@@ -323,7 +323,7 @@ struct NativeTodayView: View {
             Spacer(minLength: 0)
             Text(first.map { "Tomorrow, " + Journal.clock(PlanMath.start($0)).lowercased() } ?? "Tomorrow")
                 .font(.journal15()).foregroundStyle(Journal.muted)
-            Text(first?["name"] as? String ?? "Nothing planned").font(.journal28()).lineLimit(2)
+            Text(roomy: first?["name"] as? String ?? "Nothing planned").font(.journal28()).lineLimit(2)
             Button {
                 log.updateDay(today) { $0["closedAt"] = nil }
             } label: {

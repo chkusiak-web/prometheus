@@ -114,7 +114,7 @@ struct NativeMindView: View {
         VStack(spacing: 0) {
             ZStack {
                 MindWheel(areas: areas) { name in toast = nil; go(.area(name)) }
-                JournalRound(label: "Write in journal", icon: .symbol("pencil"), size: 72, fill: Journal.bone, action: openJournal)
+                JournalRound(label: "Write in journal", icon: .pencil, size: 72, fill: Journal.bone, action: openJournal)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             TimelineView(.everyMinute) { _ in card }
@@ -222,7 +222,7 @@ struct NativeMindView: View {
     private var journal: some View {
         JournalCard(fill: Journal.bone) {
             VStack(alignment: .leading, spacing: 14) {
-                Text((BodyDate.date(pageDay) ?? Date()).formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                Text(roomy: (BodyDate.date(pageDay) ?? Date()).formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                     .font(.journal28()).lineLimit(1)
                 TextEditor(text: $page)
                     .font(.journal15()).lineSpacing(4).scrollContentBackground(.hidden).focused($writing)
@@ -268,7 +268,7 @@ struct PillarCard<Buttons: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top, spacing: 12) {
-                Text(name).font(.journal28()).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Text(roomy: name).font(.journal28()).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Text(time).font(.journal15(700)).lineLimit(1).layoutPriority(1).padding(.top, 7)
             }
@@ -420,7 +420,7 @@ struct TaskPicks: View {
         let waiting = log.stack.first { TaskStack.Source($0["source"]) == source && TaskStack.label($0) == item.name }
         return Button { toggle(item, waiting: waiting.flatMap(TaskStack.id)) } label: {
             HStack(spacing: 12) {
-                Text(item.name).font(small ? .journal15(700) : .journal28()).multilineTextAlignment(.leading)
+                Text(roomy: item.name, gap: small ? 0 : 3).font(small ? .journal15(700) : .journal28()).multilineTextAlignment(.leading)
                     .lineLimit(small ? 3 : 2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Group {

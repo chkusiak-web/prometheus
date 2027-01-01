@@ -72,6 +72,17 @@ extension Font {
     static func journal12(_ weight: CGFloat = 600) -> Font { Font(Journal.uiFont(12, weight: weight)) }
 }
 
+extension Text {
+    /// Condensed text with a little more room between its words: 4 points at 42, 3 at 28.
+    init(roomy text: String, gap: CGFloat = 3) {
+        var string = AttributedString(text)
+        for index in string.characters.indices where string.characters[index] == " " {
+            string[index ..< string.characters.index(after: index)].kern = gap
+        }
+        self.init(string)
+    }
+}
+
 // MARK: Shapes
 
 /// One shape per tab and kind of task: Mind circle, Body square, Soul diamond, to-do and Today triangle.
@@ -121,11 +132,23 @@ private struct PlanIcon: Shape {
     }
 }
 
+/// An outlined pencil, for the journal.
+private struct PencilIcon: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.addLines([(4, 20), (5.2, 15.2), (16.5, 4), (20, 7.5), (8.8, 18.8)].map { (x: CGFloat, y: CGFloat) in
+                CGPoint(x: rect.minX + rect.width * x / 24, y: rect.minY + rect.height * y / 24)
+            })
+            path.closeSubpath()
+        }
+    }
+}
+
 // MARK: Buttons
 
 /// Every button that isn't a whole card: a filled circle, 48 in a header and 72 for the main action.
 struct JournalRound: View {
-    enum Icon { case plan, symbol(String) }
+    enum Icon { case plan, pencil, symbol(String) }
 
     let label: String
     let icon: Icon
@@ -141,6 +164,7 @@ struct JournalRound: View {
             Group {
                 switch icon {
                 case .plan: PlanIcon().stroke(style: StrokeStyle(lineWidth: 2.8, lineCap: .round)).frame(width: 24, height: 24)
+                case .pencil: PencilIcon().stroke(style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round)).frame(width: 32, height: 32)
                 case .symbol(let name): Image(systemName: name).font(.system(size: size == 72 ? 24 : 19, weight: .bold))
                 }
             }
@@ -190,7 +214,7 @@ struct JournalHeader<Title: View, Buttons: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             if let toast {
-                Text(toast.text).font(.journal28()).lineLimit(1).truncationMode(.tail)
+                Text(roomy: toast.text).font(.journal28()).lineLimit(1).truncationMode(.tail)
                     .foregroundStyle(Journal.text).transition(.opacity)
                 Spacer(minLength: 0)
                 Button {
@@ -227,7 +251,7 @@ extension JournalHeader where Title == JournalPageTitle {
 struct JournalPageTitle: View {
     let text: String
     var body: some View {
-        Text(text.uppercased()).font(.journal42).foregroundStyle(Journal.text)
+        Text(roomy: text.uppercased(), gap: 4).font(.journal42).foregroundStyle(Journal.text)
             .lineLimit(1).minimumScaleFactor(0.7).accessibilityLabel(text).accessibilityAddTraits(.isHeader)
     }
 }
@@ -275,7 +299,7 @@ struct JournalStripView: View {
     var body: some View {
         Button(action: strip.action) {
             HStack(spacing: 12) {
-                Text(strip.name).font(.journal28()).lineLimit(1).truncationMode(.tail)
+                Text(roomy: strip.name).font(.journal28()).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
                 Text(strip.value).font(.journal15()).foregroundStyle(Journal.dark).lineLimit(1).layoutPriority(1)
             }
@@ -375,10 +399,14 @@ struct JournalTitle: UIViewRepresentable {
         paragraph.minimumLineHeight = points * tightness
         paragraph.maximumLineHeight = points * tightness
         paragraph.lineBreakMode = .byWordWrapping
-        return NSAttributedString(string: text.uppercased(), attributes: [
+        let string = NSMutableAttributedString(string: text.uppercased(), attributes: [
             .font: Archivo.uiFont(points, weight: 900, width: 62), .paragraphStyle: paragraph,
             .foregroundColor: UIColor(color), .baselineOffset: points * (tightness - 1) / 2
         ])
+        for (index, unit) in string.string.utf16.enumerated() where unit == 32 {
+            string.addAttribute(.kern, value: 4, range: NSRange(location: index, length: 1))
+        }
+        return string
     }
 }
 
@@ -392,7 +420,7 @@ struct JournalField: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             if text.isEmpty {
-                Text(prompt.uppercased()).font(.journal42).foregroundStyle(Journal.ink.opacity(0.35))
+                Text(roomy: prompt.uppercased(), gap: 4).font(.journal42).foregroundStyle(Journal.ink.opacity(0.35))
                     .lineLimit(1).minimumScaleFactor(0.5)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
