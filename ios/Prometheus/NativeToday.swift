@@ -118,6 +118,22 @@ struct NativeTodayView: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .onChange(of: screen == .planner || typing, initial: true) { _, full in hidesTabs = full }
         .onDisappear { hidesTabs = false }
+        #if DEBUG
+        // Simulator checks: launch with -screen and one of these to land there.
+        .task {
+            switch UserDefaults.standard.string(forKey: "screen") {
+            case "add": add(to: today)
+            case "edit": if let task = DayPlan.order(blocks, now: NativeLog.appMinutes).first { openEditor(task) }
+            case "planToday": openPlanner(today)
+            case "plan": openPlanner(tomorrow)
+            case "quest": go(.quest)
+            case "close": closeStep = 1; go(.close)
+            case "triangle": closeStep = 2; go(.close)
+            case "closePlan": planTomorrowToClose()
+            default: break
+            }
+        }
+        #endif
         .popupSheet(isPresented: $review) { BodyToolView(log: log, tool: .review) }
         .fullScreenCover(item: $workout) { intent in
             NavigationStack { NativeWorkoutView(log: log, intent: intent) }
