@@ -273,13 +273,17 @@ struct PillarCard<Buttons: View>: View {
                 Text(roomy: name).font(.journal28()).lineLimit((lines ?? 1)...((lines ?? 1) + 1))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if !time.isEmpty { Text(time).font(.journal15(700)).lineLimit(1).layoutPriority(1).padding(.top, 7) }
+                if !time.isEmpty, lines == nil { Text(time).font(.journal15(700)).lineLimit(1).layoutPriority(1).padding(.top, 7) }
             }
             .accessibilityElement(children: .combine)
             HStack(alignment: .bottom, spacing: 12) {
-                HStack(spacing: 8) {
-                    Circle().fill(color).frame(width: 10, height: 10)
-                    Text(label).font(.journal15()).lineLimit(1)
+                VStack(alignment: .leading, spacing: 4) {
+                    // Quests are sentences: the time moves down here so they get the full width.
+                    if !time.isEmpty, lines != nil { Text(time).font(.journal15(700)).lineLimit(1) }
+                    HStack(spacing: 8) {
+                        Circle().fill(color).frame(width: 10, height: 10)
+                        Text(label).font(.journal15()).lineLimit(1)
+                    }
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 0)
