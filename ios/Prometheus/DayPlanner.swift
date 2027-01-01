@@ -267,7 +267,7 @@ struct DayPlanner: View {
     private func face(name: String, start: Int, length: Int, fill: Color?, shared: Int, time: String) -> some View {
         let short = length < 30
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(roomy: name).font(short || shared > 2 ? .journal15(800) : .journal28()).lineLimit(1).truncationMode(.tail)
+            Text(roomy: name).font(short || shared > 2 ? Font(Journal.uiFont(18, weight: 800, width: 62)) : .journal28()).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
             if !time.isEmpty { Text(time).font(.journal15(600)).lineLimit(1).layoutPriority(1) }
         }
