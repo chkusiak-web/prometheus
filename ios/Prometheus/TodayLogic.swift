@@ -73,3 +73,30 @@ enum CloseDayProgress {
         return min(3, max(1, step))
     }
 }
+
+/// Mind's counting and its check-in's rules.
+enum MindLogic {
+    static func count(_ area: String, in blocks: [[String: Any]]) -> Int {
+        blocks.filter { $0["area"] as? String == area && $0["done"] as? Bool == true }.count
+    }
+
+    /// How far out a slice is filled. Square root, so one check-off already shows.
+    static func fill(_ count: Int, of goal: Int) -> Double {
+        (min(1, max(0, Double(count) / Double(max(1, goal))))).squareRoot()
+    }
+
+    /// The area a check-in calls for: stress at 4 or 5, or drive at either end.
+    static func help(stress: Int, drive: Int) -> String? {
+        stress >= 4 ? "Stress" : drive == 1 ? "Drive" : drive == 5 ? "Stability" : nil
+    }
+
+    static func mostUsed(_ words: [String], counts: [String: Int]) -> [String] {
+        words.enumerated().sorted {
+            let a = counts[$0.element, default: 0], b = counts[$1.element, default: 0]
+            return a == b ? $0.offset < $1.offset : a > b
+        }.map(\.element)
+    }
+
+    /// A journal page as it's saved.
+    static func page(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+}

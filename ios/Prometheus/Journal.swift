@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The black journal look: a black page, cream and pillar-coloured cards, condensed Archivo,
-// white round buttons. Today and the planner use it; the other tabs move over one at a time.
+// white round buttons. Today, the planner and Mind use it; the other tabs move over one at a time.
 
 enum Journal {
     static let ink = Color(hex: "#0A0A0A")
@@ -235,7 +235,7 @@ struct JournalPageTitle: View {
 // MARK: Cards
 
 /// A card's rounded shape and its shadow. Kept behind the content, so the letters cast none.
-private struct JournalCardShape: View {
+struct JournalCardShape: View {
     let fill: Color
     var body: some View {
         RoundedRectangle(cornerRadius: 24).fill(fill).shadow(color: .black.opacity(0.28), radius: 7, y: 4)

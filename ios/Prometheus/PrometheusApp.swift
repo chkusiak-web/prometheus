@@ -33,8 +33,6 @@ enum Palette {
     static let bone = Color(red: 236 / 255, green: 232 / 255, blue: 225 / 255)
     static let paper = Color(red: 251 / 255, green: 250 / 255, blue: 247 / 255)
     static let ink = Color(red: 23 / 255, green: 23 / 255, blue: 26 / 255)
-    /// The Mind quote label blue; also fills the daily idea card.
-    static let sky = Color(hex: "#3FA9F5")
     static let charcoal = Color(red: 42 / 255, green: 42 / 255, blue: 46 / 255)
     static let muted = Color(red: 111 / 255, green: 106 / 255, blue: 99 / 255)
     static let stone = Color(red: 217 / 255, green: 212 / 255, blue: 204 / 255)
@@ -54,6 +52,8 @@ private struct PrometheusRootView: View {
     @State private var selection: PrometheusTab = .today
     @State private var bodyTool: BodyTool?
     @State private var hidesTabs = false
+    /// The tabs already in the black journal look.
+    private var isBlack: Bool { selection == .today || selection == .mind }
     /// The app day rolls at 4 AM. Rebuild the screens when it does, even if the app stays open.
     @State private var appDay = BodyDate.today
     @Environment(\.scenePhase) private var scenePhase
@@ -71,14 +71,15 @@ private struct PrometheusRootView: View {
             Group {
                 if selection == .today {
                     NativeTodayView(log: log, hidesTabs: $hidesTabs)
+                } else if selection == .mind {
+                    NativeMindView(log: log, hidesTabs: $hidesTabs)
                 } else {
                     // Screens never scroll: each tab fits the space above the tab bar, and its one big
                     // element (figure, wheel, sky, flame) takes whatever height is left. Panels may scroll.
                     VStack(alignment: .leading, spacing: Spacing.block) {
                             switch selection {
-                            case .today: EmptyView()
+                            case .today, .mind: EmptyView()
                             case .body: bodyScreen
-                            case .mind: NativeMindView(log: log)
                             case .soul: NativeSoulView(log: log)
                             case .hero: NativeHeroView(log: log)
                             }
@@ -92,8 +93,8 @@ private struct PrometheusRootView: View {
                 }
             }
             .foregroundStyle(Palette.ink)
-            .background((selection == .today ? Journal.ink : Palette.bone).ignoresSafeArea())
-            .preferredColorScheme(selection == .today ? .dark : nil)
+            .background((isBlack ? Journal.ink : Palette.bone).ignoresSafeArea())
+            .preferredColorScheme(isBlack ? .dark : nil)
             .stackToast(bottom: 64)
             .safeAreaInset(edge: .bottom, spacing: 0) { if !hidesTabs { tabBar } }
             .toolbar(.hidden, for: .navigationBar)
@@ -107,6 +108,7 @@ private struct PrometheusRootView: View {
             .task { Reminders.followBedtime(log) }
             #if DEBUG
             // Simulator checks: launch with -openFood to land on the food screen.
+            .task { if UserDefaults.standard.string(forKey: "mind") != nil { selection = .mind } }
             .task { if CommandLine.arguments.contains("-openFood") { selection = .body; eating = true } }
             #endif
             .popupSheet(item: $bodyTool) { BodyToolView(log: log, tool: $0) }
