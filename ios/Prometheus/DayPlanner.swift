@@ -507,12 +507,12 @@ struct QuestPicker: View {
     private var strips: [JournalStrip] {
         options.indices.filter { $0 != index }.map { i in
             JournalStrip(id: options[i].name, name: options[i].name, value: options[i].trait) {
-                Deck.turn()
+                Deck.shuffle()
                 withAnimation(.deck) { index = i }
             }
         } + [
             JournalStrip(id: "own", name: "Write your own") {
-                Deck.turn()
+                Deck.shuffle()
                 withAnimation(.deck) { own = true; typing = true }
             },
             JournalStrip(id: "none", name: "No quest") { pick(nil) }

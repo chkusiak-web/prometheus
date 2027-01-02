@@ -89,7 +89,7 @@ struct NativeBodyView: View {
 
     private func open(_ next: LogItem) {
         toast = nil
-        if screen == .log { Deck.turn() } else { Deck.screen(forward: true) }
+        if screen == .log { Deck.shuffle() } else { Deck.screen(forward: true) }
         withAnimation(.deck) { item = next; screen = .log; padUp = next == .weight }
     }
 

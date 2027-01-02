@@ -40,7 +40,7 @@ struct CloseDay: View {
     }
 
     private func go(_ to: Int) {
-        Deck.turn()
+        Deck.shuffle()
         withAnimation(.deck) { step = to }
     }
 

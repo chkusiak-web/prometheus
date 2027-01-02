@@ -15,13 +15,17 @@ import SwiftUI
     }
 
     enum Side { case right, left }
-    enum Entry { case strip, from(Side) }
+    /// `strip` grows where it is, under a card being flung off. `shuffle` slides out of the stack,
+    /// around its side, and back in on top.
+    enum Entry { case strip, shuffle, from(Side) }
     enum Exit { case under, fling(Side) }
 
     nonisolated static let time = 0.3
     /// Each card further back starts this much later.
     nonisolated static let stagger = 0.035
     nonisolated static let whole = time + 4 * stagger
+    /// Out, around and back in takes a little longer than a plain move.
+    nonisolated static let shuffleTime = time * 1.8
     nonisolated private static let curve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.22, y: 0.8), endControlPoint: UnitPoint(x: 0.2, y: 1))
 
     /// Going deeper (Today to Edit), or coming back.
@@ -42,8 +46,8 @@ import SwiftUI
     private static var turns = 0
 
     /// How much of a move is left, 0 to 1, for the card `index` places back.
-    nonisolated static func left(_ progress: Double, entering: Bool, index: Int = 0) -> Double {
-        let gone = (entering ? 1 - progress : progress) * whole - Double(min(index, 4)) * stagger
+    nonisolated static func left(_ progress: Double, entering: Bool, index: Int = 0, over duration: Double = whole) -> Double {
+        let gone = (entering ? 1 - progress : progress) * duration - Double(min(index, 4)) * stagger
         let eased = curve.value(at: min(1, max(0, gone / time)))
         return entering ? 1 - eased : eased
     }
@@ -54,6 +58,14 @@ import SwiftUI
         self.growing = growing
     }
 
+    /// How far along part of a move is, smoothly, between two points in it.
+    nonisolated static func part(_ done: Double, _ from: Double, _ to: Double, _ shape: UnitCurve = .easeInOut) -> Double {
+        shape.value(at: min(1, max(0, (done - from) / (to - from))))
+    }
+
+    /// Before bringing a tapped strip to the front.
+    static func shuffle() { turn(entry: .shuffle) }
+
     /// Before changing a stack's front card.
     static func turn(_ exit: Exit = .under, entry: Entry = .strip) {
         self.exit = exit
@@ -62,7 +74,7 @@ import SwiftUI
         turns += 1
         let turn = turns
         // A card that changes by itself later isn't flung.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + shuffleTime + 0.2) {
             if turn == turns { self.exit = .under; self.entry = .strip }
         }
     }
@@ -176,26 +188,37 @@ private struct DeckFront: ViewModifier, Animatable {
         return nil
     }
 
+    private var shuffles: Bool {
+        if case .shuffle = Deck.entry { return true }
+        return false
+    }
+
     func body(content: Content) -> some View {
-        let left = progress == 0 ? 0 : Deck.left(progress, entering: entering)
+        let left = progress == 0 ? 0 : Deck.left(progress, entering: entering, over: Deck.shuffleTime)
         let side = progress == 0 ? nil : self.side
         let origin = entering && side == nil ? strip.flatMap { Deck.strips[$0.id] } : nil
         let sign: CGFloat = side == .left ? -1 : 1
         let rises = entering && side == nil && origin == nil
-        let window = DeckWindow(height: JournalStrip.height, left: origin == nil ? 0 : left)
-        let turn = Angle.degrees(side == nil ? 0 : 12 * sign * left)
-        let x: CGFloat = side == nil ? 0 : 460 * sign * left
+        // Shuffling, the strip slides straight out from under the cards above it. Beside the stack it
+        // climbs and turns into its full card, then slides back in over the old one, which waits for it.
+        let shuffles = progress > 0 && self.shuffles && side == nil, done = 1 - progress
+        let around = shuffles && origin != nil
+        let out = Deck.part(done, 0, 0.42) - Deck.part(done, 0.48, 1, .easeOut)
+        let low = around ? 1 - Deck.part(done, 0.32, 0.56) : left
+        let window = DeckWindow(height: JournalStrip.height, left: origin == nil ? 0 : low)
+        let turn = Angle.degrees(around ? 5 * out * out : side == nil ? 0 : 12 * sign * left)
+        let x: CGFloat = around ? 372 * out : side == nil ? 0 : 460 * sign * left
         let y: CGFloat = side != nil ? -30 * left : rises ? 46 * left : 0
-        let fade: Double = rises || (!entering && side == nil) ? 1 - left : 1
-        let shown: Double? = strip != nil && origin != nil && left > 0 ? left : nil
+        let fade: Double = rises || (!entering && side == nil && !shuffles) ? 1 - left : 1
+        let shown: Double? = strip != nil && origin != nil && low > 0 ? low : nil
         content.animation(nil) { content in
             content
                 .overlay(alignment: .top) { if let strip, let shown { face(strip, shown) } }
                 .clipShape(window)
+                .rotationEffect(turn, anchor: around ? .top : .center)
                 .visualEffect { view, space in
-                    view.offset(y: origin.map { ($0.minY - space.frame(in: .global).minY) * left } ?? 0)
+                    view.offset(y: origin.map { ($0.minY - space.frame(in: .global).minY) * low } ?? 0)
                 }
-                .rotationEffect(turn)
                 .offset(x: x, y: y)
                 .opacity(fade)
         }
@@ -249,15 +272,18 @@ private struct DeckEdge: Shape {
     }
 }
 
+/// The five tabs sit side by side on a rail: the old page slides off one edge as the new one slides in.
 private struct TabSlide: ViewModifier, Animatable {
     var progress: Double
     let entering: Bool
     var animatableData: Double { get { progress } set { progress = newValue } }
 
     func body(content: Content) -> some View {
-        let x: CGFloat = (Deck.tabForward == entering ? 48 : -48) * progress
+        let widths = (Deck.tabForward == entering ? 1 : -1) * progress
         content
-            .animation(nil) { $0.offset(x: x).opacity(1 - progress) }
+            .animation(nil) { page in
+                page.visualEffect { view, space in view.offset(x: space.size.width * widths) }
+            }
             .allowsHitTesting(entering || progress == 0)
     }
 }
@@ -274,7 +300,7 @@ private struct TabSlide: ViewModifier, Animatable {
 
     /// A stack's front card. Give it the strip it was, and it grows from there.
     static func deckFront(_ strip: Deck.Face? = nil) -> AnyTransition {
-        deck(.linear(duration: Deck.whole)) { DeckFront(progress: $0, entering: $1, strip: strip) }
+        deck(.linear(duration: Deck.shuffleTime)) { DeckFront(progress: $0, entering: $1, strip: strip) }
     }
 
     static func deckPage(_ layer: Int) -> AnyTransition {
@@ -282,7 +308,7 @@ private struct TabSlide: ViewModifier, Animatable {
     }
 
     static var deckTab: AnyTransition {
-        deck(.timingCurve(0.22, 0.8, 0.2, 1, duration: 0.2)) { TabSlide(progress: $0, entering: $1) }
+        deck(.timingCurve(0.22, 0.8, 0.2, 1, duration: Deck.time)) { TabSlide(progress: $0, entering: $1) }
     }
 
     /// A strip joining the stack slides out from under the card above. One leaving has become the front card.

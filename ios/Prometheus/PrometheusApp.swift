@@ -91,6 +91,9 @@ private struct PrometheusRootView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Each page carries its own ground along the rail.
+                .background((isBlack ? Journal.ink : Palette.bone).ignoresSafeArea())
                 .id(selection).transition(.deckTab)
             }
             .foregroundStyle(Palette.ink)
