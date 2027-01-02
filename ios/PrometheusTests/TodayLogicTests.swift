@@ -68,31 +68,32 @@ final class TodayLogicTests: XCTestCase {
     func testEachStepIsKeptAndReopensWhereYouStopped() {
         var day: [String: Any] = ["blocks": [[String: Any]]()]
         XCTAssertEqual(CloseDayProgress.resumeStep(day), 1)
-        CloseDayProgress.save(&day, rating: 4, reflection: "  Good day ", traits: [], step: 2)
+        CloseDayProgress.save(&day, rating: 4, reflection: "  Good day ", traits: [:], step: 2)
         XCTAssertEqual(day["rating"] as? Int, 4)
         XCTAssertEqual(day["reflection"] as? String, "Good day")
         XCTAssertNil(day["triangle"])
         XCTAssertNil(day["closedAt"])
         XCTAssertEqual(CloseDayProgress.resumeStep(day), 2)
-        CloseDayProgress.save(&day, rating: 4, reflection: "Good day", traits: ["Courage", "Focus", "Calm"], step: 3)
+        CloseDayProgress.save(&day, rating: 4, reflection: "Good day", traits: ["Courage": 1, "Focus": 3, "Calm": 2], step: 3)
         XCTAssertEqual(day["triangle"] as? [String], ["Calm", "Courage", "Focus"])
+        XCTAssertEqual(Triangle.read(day), ["Courage": 1, "Focus": 3, "Calm": 2])
         XCTAssertEqual(CloseDayProgress.resumeStep(day), 3)
     }
 
     func testNoRatingIsSavedUntilOneIsPicked() {
         var day: [String: Any] = [:]
-        CloseDayProgress.save(&day, rating: nil, reflection: "", traits: [], step: 1)
+        CloseDayProgress.save(&day, rating: nil, reflection: "", traits: [:], step: 1)
         XCTAssertNil(day["rating"])
     }
 
     func testFinishingClosesTheDayAndForgetsTheStep() {
         var day: [String: Any] = ["closeStep": 3]
-        CloseDayProgress.finish(&day, rating: 2, reflection: "", traits: [], now: 1234)
+        CloseDayProgress.finish(&day, rating: 2, reflection: "", traits: [:], now: 1234)
         XCTAssertEqual(day["closedAt"] as? Double, 1234)
         XCTAssertNil(day["closeStep"])
         XCTAssertEqual(CloseDayProgress.resumeStep(day), 1)
         // Saving after the close doesn't bring the step back.
-        CloseDayProgress.save(&day, rating: 2, reflection: "", traits: [], step: 2)
+        CloseDayProgress.save(&day, rating: 2, reflection: "", traits: [:], step: 2)
         XCTAssertNil(day["closeStep"])
     }
 }

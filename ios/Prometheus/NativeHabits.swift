@@ -139,17 +139,16 @@ extension NativeLog {
     static let soulTraits = ["Order", "Purpose", "Blessing others", "Discipline", "Courage", "Decisive action",
                              "Learning", "Self-awareness", "Mastery", "Connection", "Presence", "Creativity"]
 
-    /// Rolling 7 days: quests done in a trait, plus half a point for each day it was in the Soul triangle.
-    func traitScores(_ today: String = BodyDate.today) -> [String: Double] {
-        var scores = Dictionary(uniqueKeysWithValues: Self.soulTraits.map { ($0, 0.0) })
-        for offset in 0..<7 {
-            let day = BodyDate.add(today, days: -offset)
-            for block in blocks(day) where block["done"] as? Bool == true {
-                if let trait = block["trait"] as? String, scores[trait] != nil { scores[trait]! += 1 }
-            }
-            for trait in dayMap[day]?["triangle"] as? [String] ?? [] where scores[trait] != nil { scores[trait]! += 0.5 }
+    /// The last 30 days' triangle ratings added up for each trait, and how many days they cover.
+    func lived(_ today: String = BodyDate.today) -> (points: [String: Int], days: Int) {
+        var points: [String: Int] = [:], days = 0
+        for offset in 0..<30 {
+            let traits = Triangle.read(dayMap[BodyDate.add(today, days: -offset)])
+            if !traits.isEmpty { days = offset + 1 }
+            points.merge(traits, uniquingKeysWith: +)
         }
-        return scores
+        // Today only counts once it's rated.
+        return (points, Triangle.read(dayMap[today]).isEmpty ? max(0, days - 1) : days)
     }
 
     /// The traits you said need work.
@@ -157,16 +156,13 @@ extension NativeLog {
 
     /// The traits to train, neediest first: the least in your triangles this month, then the least trained this week.
     func trainingTraits(_ today: String = BodyDate.today) -> [String] {
-        var lived: [String: Int] = [:], trained: [String: Int] = [:]
-        for offset in 0..<30 {
-            let day = BodyDate.add(today, days: -offset)
-            for trait in dayMap[day]?["triangle"] as? [String] ?? [] { lived[trait, default: 0] += 1 }
-            guard offset < 7 else { continue }
-            for block in blocks(day) where block["done"] as? Bool == true {
+        var trained: [String: Int] = [:]
+        for offset in 0..<7 {
+            for block in blocks(BodyDate.add(today, days: -offset)) where block["done"] as? Bool == true {
                 if let trait = block["trait"] as? String { trained[trait, default: 0] += 1 }
             }
         }
-        return SoulLogic.training(Self.soulTraits, weak: weakSpots, lived: lived, trained: trained, day: Int(today.suffix(2)) ?? 0)
+        return SoulLogic.training(Self.soulTraits, weak: weakSpots, lived: lived(today).points, trained: trained, day: Int(today.suffix(2)) ?? 0)
     }
 
     /// Quests to offer, taking turns between the traits that need it.

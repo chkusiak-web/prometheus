@@ -565,7 +565,7 @@ struct NativeTodayView: View {
             var days = root["days"] as? [String: [String: Any]] ?? [:]
             var day = days[today] ?? ["blocks": [[String: Any]]()]
             CloseDayProgress.finish(&day, rating: rating, reflection: day["reflection"] as? String ?? "",
-                                    traits: Set(day["triangle"] as? [String] ?? []), now: NativeTraining.now)
+                                    traits: Triangle.read(day), now: NativeTraining.now)
             days[today] = day
             root["days"] = days
         }

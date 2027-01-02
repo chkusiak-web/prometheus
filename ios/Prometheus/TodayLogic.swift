@@ -53,15 +53,15 @@ struct WorkoutIntent: Identifiable, Equatable {
 enum CloseDayProgress {
     /// The answers so far, and the step to reopen at (1 rating, 2 triangle, 3 tomorrow's plan).
     /// The triangle is kept only once three stars are chosen; an unanswered rating stays unset.
-    static func save(_ day: inout [String: Any], rating: Int?, reflection: String, traits: Set<String>, step: Int) {
+    static func save(_ day: inout [String: Any], rating: Int?, reflection: String, traits: [String: Int], step: Int) {
         if let rating { day["rating"] = rating }
         day["reflection"] = reflection.trimmingCharacters(in: .whitespacesAndNewlines)
-        if traits.count == 3 { day["triangle"] = traits.sorted() }
+        if traits.count == 3 { Triangle.write(traits, to: &day) }
         if day["closedAt"] == nil { day["closeStep"] = min(3, max(1, step)) }
     }
 
     /// The full close, when tomorrow's plan is locked in.
-    static func finish(_ day: inout [String: Any], rating: Int?, reflection: String, traits: Set<String>, now: Double) {
+    static func finish(_ day: inout [String: Any], rating: Int?, reflection: String, traits: [String: Int], now: Double) {
         save(&day, rating: rating, reflection: reflection, traits: traits, step: 3)
         day["closedAt"] = now
         day.removeValue(forKey: "closeStep")
@@ -71,6 +71,29 @@ enum CloseDayProgress {
     static func resumeStep(_ day: [String: Any]) -> Int {
         guard day["closedAt"] == nil, let step = day["closeStep"] as? Int else { return 1 }
         return min(3, max(1, step))
+    }
+}
+
+/// The three traits you lived in a day, each rated 1 good, 2 better or 3 best.
+enum Triangle {
+    static let best = 3
+
+    /// Triangles from before ratings count as good.
+    static func read(_ day: [String: Any]?) -> [String: Int] {
+        let levels = day?["triangleLevels"] as? [String: Int] ?? [:]
+        return Dictionary((day?["triangle"] as? [String] ?? []).map { ($0, min(best, max(1, levels[$0] ?? 1))) }) { $1 }
+    }
+
+    static func write(_ traits: [String: Int]?, to day: inout [String: Any]) {
+        day["triangle"] = traits?.keys.sorted()
+        day["triangleLevels"] = traits
+    }
+
+    /// Each tap goes one up: good, better, best, then off again. A fourth trait has to wait for room.
+    static func tap(_ trait: String, in traits: [String: Int]) -> [String: Int] {
+        var next = traits
+        if let level = traits[trait] { next[trait] = level < best ? level + 1 : nil } else if traits.count < 3 { next[trait] = 1 }
+        return next
     }
 }
 
@@ -115,14 +138,18 @@ enum SoulLogic {
 
     static func minutes(_ size: String) -> Int { ["S": 15, "M": 30, "L": 60][size] ?? 30 }
 
-    /// How far toward each star the week's shape reaches, against the strongest trait. Empty with nothing to show.
-    static func reach(_ scores: [Double]) -> [Double] {
-        guard let peak = scores.max(), peak > 0 else { return [] }
-        return scores.map { max(0, $0) / peak }
+    /// How far toward each star the shape reaches, from the last month's ratings over the `days` they cover.
+    /// Three traits a day spread evenly over all twelve draw a circle: a third of the way out when they're all
+    /// good, two thirds when better, all the way when best. Skipped days pull it in. Empty with nothing to show.
+    static func reach(_ points: [Double], days: Int) -> [Double] {
+        guard points.contains(where: { $0 > 0 }) else { return [] }
+        // At least as many days as it takes to fit every trait in once.
+        let full = Double(Triangle.best * 3 * max(4, days)) / Double(points.count)
+        return points.map { min(1, max(0, $0) / full) }
     }
 
     /// The traits to train, the one that needs it most first. Only your weak spots once you've picked them, otherwise
-    /// every trait. `lived` counts how often each was in your daily triangle, `trained` its recent quests; ties rotate by day.
+    /// every trait. `lived` adds up each one's ratings in your daily triangle, `trained` its recent quests; ties rotate by day.
     static func training(_ traits: [String], weak: Set<String>, lived: [String: Int], trained: [String: Int], day: Int) -> [String] {
         let pool = traits.indices.map { traits[($0 + day) % traits.count] }.filter { weak.isEmpty || weak.contains($0) }
         let need = { (trait: String) in lived[trait, default: 0] + trained[trait, default: 0] }

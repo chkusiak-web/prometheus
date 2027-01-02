@@ -9,7 +9,7 @@ struct CloseDay: View {
     /// On to tomorrow's plan, step 3.
     let planTomorrow: () -> Void
     @State private var reflection = ""
-    @State private var traits: Set<String> = []
+    @State private var traits: [String: Int] = [:]
     @FocusState private var writing: Bool
 
     private var today: String { BodyDate.today }
@@ -24,7 +24,7 @@ struct CloseDay: View {
         }
         .onAppear {
             reflection = day["reflection"] as? String ?? ""
-            traits = Set(day["triangle"] as? [String] ?? [])
+            traits = Triangle.read(day)
         }
         .onDisappear { save() }
         .onChange(of: writing) { _, now in typing = now }
@@ -96,24 +96,26 @@ struct CloseDay: View {
         JournalCard(fill: Journal.soul) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(traits.isEmpty ? "Which three were you today?" : NativeLog.soulTraits.filter(traits.contains).map(TraitChart.short).joined(separator: ", "))
+                    Text(traits.isEmpty ? "Which three were you today?" : NativeLog.soulTraits.filter { traits[$0] != nil }.map(TraitChart.short).joined(separator: ", "))
                         .font(.journal28()).lineLimit(1).minimumScaleFactor(0.6)
                     Spacer(minLength: 0)
                     Text("\(traits.count) of 3").font(.journal15(700)).lineLimit(1).layoutPriority(1)
                 }
-                TraitChart(selected: traits) { name in
-                    if traits.contains(name) { traits.remove(name) } else if traits.count < 3 { traits.insert(name) }
+                TraitChart(selected: Set(traits.keys), levels: traits) { name in
+                    traits = Triangle.tap(name, in: traits)
                 }
                 .padding(.horizontal, -20)
                 HStack {
                     Button {
-                        traits = []
-                        log.updateDay(today) { $0["triangle"] = nil }
+                        traits = [:]
+                        log.updateDay(today) { Triangle.write(nil, to: &$0) }
                         planTomorrow()
                     } label: {
                         Text("Skip").font(.journal15(700)).frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                     }
                     .buttonStyle(JournalPress())
+                    Spacer(minLength: 0)
+                    Text(TraitChart.scale).font(.journal12()).lineLimit(1)
                     Spacer(minLength: 0)
                     JournalCheck(label: "Save triangle", enabled: traits.count == 3, action: planTomorrow)
                 }

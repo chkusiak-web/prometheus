@@ -35,9 +35,28 @@ final class MindLogicTests: XCTestCase {
 final class SoulLogicTests: XCTestCase {
     private func quest(_ name: String, id: String? = nil) -> SoulLogic.Quest { .init(id: id, name: name, trait: "Order", minutes: 15) }
 
-    func testReachIsMeasuredAgainstTheStrongestTrait() {
-        XCTAssertEqual(SoulLogic.reach([2, 0, 1]), [1, 0, 0.5])
-        XCTAssertEqual(SoulLogic.reach([0, 0]), [])
+    func testStarIsRoundWhenBalancedAndBiggerWithBests() {
+        // Four days fit all twelve traits once.
+        for (level, size) in [(1.0, 1 / 3.0), (2, 2 / 3.0), (3, 1)] {
+            for reach in SoulLogic.reach(Array(repeating: level, count: 12), days: 4) { XCTAssertEqual(reach, size, accuracy: 0.001) }
+        }
+        // The same three every day stick out, and stop at the rim.
+        XCTAssertEqual(SoulLogic.reach([12, 12, 12] + Array(repeating: 0, count: 9), days: 4), [1, 1, 1] + Array(repeating: 0, count: 9))
+        // One day doesn't fill the sky, and nothing logged draws nothing.
+        XCTAssertEqual(SoulLogic.reach([3, 1, 2] + Array(repeating: 0, count: 9), days: 1)[1], 1 / 3.0, accuracy: 0.001)
+        XCTAssertEqual(SoulLogic.reach(Array(repeating: 0, count: 12), days: 0), [])
+    }
+
+    func testTrianglesRateThreeTraitsGoodBetterBest() {
+        var traits = ["Order", "Courage", "Order", "Mastery", "Order"].reduce([:]) { Triangle.tap($1, in: $0) }
+        XCTAssertEqual(traits, ["Order": 3, "Courage": 1, "Mastery": 1])
+        traits = Triangle.tap("Presence", in: traits)
+        XCTAssertNil(traits["Presence"])
+        traits = Triangle.tap("Order", in: traits)
+        XCTAssertNil(traits["Order"])
+        // Older triangles without ratings were good.
+        XCTAssertEqual(Triangle.read(["triangle": ["Order"]]), ["Order": 1])
+        XCTAssertEqual(Triangle.read(nil), [:])
     }
 
     func testPlannedQuestsComeBeforeIdeasAndSkippingGoesAround() {
