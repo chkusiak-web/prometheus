@@ -129,7 +129,10 @@ private struct DeckItem: ViewModifier {
         let back = deck.under && !deck.growing
         let y: CGFloat = grows ? 0 : back ? 34 * left : 760 * left
         let window = DeckWindow(height: Deck.frontHeight, left: grows && !deck.under ? left : 0)
-        let fade: Double = grows && !deck.under ? min(1, (1 - left) * 2.5) : 1
+        // Opening, Edit covers the card at once. Closing, it stays solid until it has shrunk to the card,
+        // then hands over in the last fifth, so two titles don't hang over each other.
+        let closing = min(1, max(0, 5 * deck.progress * Deck.whole / Deck.time - 4))
+        let fade: Double = !grows || deck.under ? 1 : deck.entering ? min(1, (1 - left) * 2.5) : 1 - closing
         let scale: CGFloat = back ? 1 - 0.12 * left : 1
         // The move is worked out frame by frame: animating these again would drag them behind it.
         content.animation(nil) { $0.clipShape(window).opacity(fade).scaleEffect(scale).offset(y: y) }
