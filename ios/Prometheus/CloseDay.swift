@@ -41,7 +41,7 @@ struct CloseDay: View {
 
     private func go(_ to: Int) {
         Deck.shuffle()
-        withAnimation(.deck) { step = to }
+        withAnimation(.deckAround) { step = to }
     }
 
     private var strips: [JournalStrip] {

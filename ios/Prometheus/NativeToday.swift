@@ -206,7 +206,7 @@ struct NativeTodayView: View {
         case .day: add(to: today)
         case .editor: leaveEditor()
         case .quest:
-            if ownQuest { typing = false; Deck.shuffle(); withAnimation(.deck) { ownQuest = false } } else { go(.planner) }
+            if ownQuest { typing = false; Deck.shuffle(); withAnimation(.deckAround) { ownQuest = false } } else { go(.planner) }
         case .close, .planner: go(.day)
         }
     }
@@ -238,7 +238,7 @@ struct NativeTodayView: View {
             return JournalStrip(id: id, name: task["name"] as? String ?? "Task", value: Journal.clock(PlanMath.start(task)),
                                 hint: "Brings it to the front") {
                 Deck.shuffle()
-                withAnimation(.deck) { open = id }
+                withAnimation(.deckAround) { open = id }
             }
         }
         if today == BodyDate.reviewSunday(today), (log.root["bodyReviews"] as? [String: Any])?[today] == nil {

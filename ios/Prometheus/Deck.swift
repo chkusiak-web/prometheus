@@ -82,6 +82,8 @@ import SwiftUI
 
 extension Animation {
     static var deck: Animation { .timingCurve(0.22, 0.8, 0.2, 1, duration: Deck.time) }
+    /// The rest of the stack during a shuffle: it closes up once the tapped card is out from under it.
+    static var deckAround: Animation { .deck.delay(Deck.shuffleTime * 0.34) }
 }
 
 // MARK: Changing screens
@@ -188,6 +190,11 @@ private struct DeckFront: ViewModifier, Animatable {
         return nil
     }
 
+    private var returns: Bool {
+        if case .from = Deck.entry { return true }
+        return false
+    }
+
     private var shuffles: Bool {
         if case .shuffle = Deck.entry { return true }
         return false
@@ -200,16 +207,18 @@ private struct DeckFront: ViewModifier, Animatable {
         let sign: CGFloat = side == .left ? -1 : 1
         let rises = entering && side == nil && origin == nil
         // Shuffling, the strip slides straight out from under the cards above it. Beside the stack it
-        // climbs and turns into its full card, then slides back in over the old one, which waits for it.
+        // climbs and turns into its full card, its edge still showing, then slides back in over the old
+        // one, which waits for it. An undone card slides in over a waiting one too.
         let shuffles = progress > 0 && self.shuffles && side == nil, done = 1 - progress
         let around = shuffles && origin != nil
-        let out = Deck.part(done, 0, 0.42) - Deck.part(done, 0.48, 1, .easeOut)
-        let low = around ? 1 - Deck.part(done, 0.32, 0.56) : left
+        let out = Deck.part(done, 0, 0.42) - Deck.part(done, 0.5, 1, .easeOut)
+        let low = around ? 1 - Deck.part(done, 0.34, 0.52) : left
         let window = DeckWindow(height: JournalStrip.height, left: origin == nil ? 0 : low)
-        let turn = Angle.degrees(around ? 5 * out * out : side == nil ? 0 : 12 * sign * left)
-        let x: CGFloat = around ? 372 * out : side == nil ? 0 : 460 * sign * left
+        let turn = Angle.degrees(around ? 4 * out * out : side == nil ? 0 : 12 * sign * left)
+        let x: CGFloat = around ? 344 * out : side == nil ? 0 : 460 * sign * left
         let y: CGFloat = side != nil ? -30 * left : rises ? 46 * left : 0
-        let fade: Double = rises || (!entering && side == nil && !shuffles) ? 1 - left : 1
+        let waits = !entering && side == nil && (shuffles || self.returns)
+        let fade: Double = waits ? 1 - Deck.part(progress, 0.85, 1) : rises || (!entering && side == nil) ? 1 - left : 1
         let shown: Double? = strip != nil && origin != nil && low > 0 ? low : nil
         content.animation(nil) { content in
             content
@@ -314,7 +323,7 @@ private struct TabSlide: ViewModifier, Animatable {
     /// A strip joining the stack slides out from under the card above. One leaving has become the front card.
     static var deckStrip: AnyTransition {
         guard !UIAccessibility.isReduceMotionEnabled else { return .opacity }
-        return .asymmetric(insertion: .offset(y: -30).combined(with: .opacity), removal: .identity)
+        return .asymmetric(insertion: .offset(y: -30).combined(with: .opacity), removal: .opacity.animation(.linear(duration: 0.01)))
     }
 }
 

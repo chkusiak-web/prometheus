@@ -508,12 +508,12 @@ struct QuestPicker: View {
         options.indices.filter { $0 != index }.map { i in
             JournalStrip(id: options[i].name, name: options[i].name, value: options[i].trait) {
                 Deck.shuffle()
-                withAnimation(.deck) { index = i }
+                withAnimation(.deckAround) { index = i }
             }
         } + [
             JournalStrip(id: "own", name: "Write your own") {
                 Deck.shuffle()
-                withAnimation(.deck) { own = true; typing = true }
+                withAnimation(.deckAround) { own = true; typing = true }
             },
             JournalStrip(id: "none", name: "No quest") { pick(nil) }
         ]
