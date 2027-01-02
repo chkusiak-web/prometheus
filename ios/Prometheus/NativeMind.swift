@@ -8,7 +8,7 @@ struct NativeMindView: View {
     /// The keyboard takes the bottom of the screen, so the tab bar steps aside.
     @Binding var hidesTabs: Bool
 
-    private enum Screen: Equatable { case wheel, feeling, word, journal, area(String) }
+    private enum Screen: Equatable { case wheel, feeling, word, levels, journal, area(String) }
 
     @State private var screen = Screen.wheel
     @State private var toast: JournalToast?
@@ -31,7 +31,8 @@ struct NativeMindView: View {
                 switch screen {
                 case .wheel: wheel.transition(.deckScreen)
                 case .feeling: FeelingPicker(feeling: $feeling) { go(.word) }.deckItem(0).transition(.deckScreen).zIndex(1)
-                case .word: WordPicker(feeling: $feeling, counts: wordCounts, save: saveFeeling).deckScene().transition(.deckScreen).zIndex(2)
+                case .word: WordPicker(feeling: $feeling, counts: wordCounts) { go(.levels) }.deckScene().transition(.deckScreen).zIndex(2)
+                case .levels: LevelPicker(feeling: $feeling, save: saveFeeling).deckItem(0).transition(.deckScreen).zIndex(3)
                 case .journal: journal.deckItem(0).transition(.deckScreen).zIndex(1)
                 case .area(let name):
                     TaskPicks(log: log, name: name, pillar: "mind", items: tasks(in: name), say: say).transition(.deckScreen).zIndex(1)
@@ -55,7 +56,8 @@ struct NativeMindView: View {
         .task {
             switch UserDefaults.standard.string(forKey: "mind") {
             case "feeling": go(.feeling)
-            case "word": feeling = Feeling(corner: "Bright", word: "Inspired", stress: 2, drive: 4); go(.word)
+            case "word": feeling = Feeling(corner: "Bright", word: "Inspired"); go(.word)
+            case "levels": feeling = Feeling(corner: "Bright", word: "Inspired", stress: 2); go(.levels)
             case "journal": openJournal()
             case "area": go(.area("Reading"))
             case "stress": go(.area("Stress"))
@@ -68,7 +70,7 @@ struct NativeMindView: View {
     private var title: String {
         switch screen {
         case .wheel: "Mind"
-        case .feeling, .word: "Check in"
+        case .feeling, .word, .levels: "Check in"
         case .journal: "Journal"
         case .area(let name): name
         }
@@ -76,7 +78,7 @@ struct NativeMindView: View {
 
     private func go(_ next: Screen) {
         writing = false
-        Deck.screen(forward: next != .wheel && !(screen == .word && next == .feeling))
+        Deck.screen(forward: next != .wheel && !(screen == .word && next == .feeling) && !(screen == .levels && next == .word))
         withAnimation(.deck) { screen = next }
     }
 
@@ -85,6 +87,7 @@ struct NativeMindView: View {
         case .word:
             feeling.word = nil
             go(.feeling)
+        case .levels: go(.word)
         case .journal:
             let draft = page, day = pageDay
             if MindLogic.page(draft) != saved(day) {

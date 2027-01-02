@@ -8,7 +8,7 @@ struct Feeling {
     var drive: Int?
 
     /// The four kinds of feeling, in the button's order: clockwise from the top left.
-    static let ring = ["Wired", "Bright", "Easy", "Spent"]
+    static let ring = ["Bright", "Wired", "Spent", "Easy"]
 
     static func color(_ corner: String?) -> Color {
         switch corner {
@@ -53,45 +53,26 @@ struct FeelingButton: View {
     }
 }
 
-/// Four big feelings, then how stressed and how driven.
+/// Step 1: four big feelings. Tapping one goes on to its words.
 struct FeelingPicker: View {
     @Binding var feeling: Feeling
     let next: () -> Void
 
-    private var ready: Bool { feeling.corner != nil && feeling.stress != nil && feeling.drive != nil }
-
     var body: some View {
-        VStack(spacing: 0) {
-            Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-                GridRow { tile("Wired"); tile("Bright") }
-                GridRow { tile("Spent"); tile("Easy") }
-            }
-            .aspectRatio(1, contentMode: .fit)
-            VStack(spacing: 0) {
-                level("Stress", $feeling.stress)
-                level("Drive", $feeling.drive)
-            }
-            .padding(.top, 22)
-            Spacer(minLength: 0)
-            HStack {
-                Spacer()
-                JournalRound(label: "Choose a word", icon: .symbol("chevron.right"), size: 72, action: next)
-                    .opacity(ready ? 1 : 0.3).disabled(!ready)
-            }
+        Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+            GridRow { tile("Bright"); tile("Wired") }
+            GridRow { tile("Easy"); tile("Spent") }
         }
-        .padding(.bottom, 24)
+        .padding(.bottom, 14)
         .sensoryFeedback(.selection, trigger: feeling.corner)
-        .sensoryFeedback(.selection, trigger: feeling.stress)
-        .sensoryFeedback(.selection, trigger: feeling.drive)
     }
 
     private func tile(_ name: String) -> some View {
         let on = feeling.corner == name, dimmed = feeling.corner != nil && !on
         return Button {
-            withAnimation(.smooth(duration: 0.2)) {
-                if !on { feeling.word = nil }
-                feeling.corner = name
-            }
+            if !on { feeling.word = nil }
+            feeling.corner = name
+            next()
         } label: {
             Text(name.uppercased()).font(.journal42).foregroundStyle(Journal.ink).lineLimit(1).minimumScaleFactor(0.6)
                 .padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -102,31 +83,57 @@ struct FeelingPicker: View {
         .opacity(dimmed ? 0.5 : 1).scaleEffect(dimmed ? 0.94 : 1)
         .accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
     }
+}
 
-    private func level(_ name: String, _ value: Binding<Int?>) -> some View {
-        HStack(spacing: 0) {
-            Text(name).font(.journal28()).foregroundStyle(Journal.text).lineLimit(1)
-            Spacer(minLength: 0)
-            ForEach(1...5, id: \.self) { step in
-                Button { withAnimation(.easeOut(duration: 0.16)) { value.wrappedValue = step } } label: {
-                    Circle().fill(Journal.bone.opacity(step <= value.wrappedValue ?? 0 ? 1 : 0))
-                        .overlay(Circle().strokeBorder(Journal.bone, lineWidth: 2))
-                        .frame(width: 30, height: 30).frame(width: 48, height: 48).contentShape(Rectangle())
+/// Step 3: how stressed and how driven, on a card in the feeling's colour.
+struct LevelPicker: View {
+    @Binding var feeling: Feeling
+    let save: () -> Void
+
+    var body: some View {
+        JournalCard(fill: Feeling.color(feeling.corner)) {
+            VStack(alignment: .leading, spacing: 0) {
+                JournalTitle(text: feeling.word ?? "", lines: 1)
+                Spacer(minLength: 12)
+                level("Stress", $feeling.stress)
+                level("Drive", $feeling.drive).padding(.top, 34)
+                Spacer(minLength: 12)
+                HStack {
+                    Spacer(minLength: 0)
+                    JournalCheck(label: "Save check-in", enabled: feeling.stress != nil && feeling.drive != nil, action: save)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(name) \(step) of 5").accessibilityAddTraits(step == value.wrappedValue ? .isSelected : [])
             }
         }
-        .padding(.trailing, -9).frame(height: 64)
+        .padding(.bottom, 14)
+        .sensoryFeedback(.selection, trigger: feeling.stress)
+        .sensoryFeedback(.selection, trigger: feeling.drive)
+    }
+
+    private func level(_ name: String, _ value: Binding<Int?>) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(name).font(.journal28()).lineLimit(1)
+            HStack(spacing: 0) {
+                ForEach(1...5, id: \.self) { step in
+                    if step > 1 { Spacer(minLength: 0) }
+                    Button { withAnimation(.easeOut(duration: 0.16)) { value.wrappedValue = step } } label: {
+                        Circle().fill(Journal.ink.opacity(step <= value.wrappedValue ?? 0 ? 1 : 0))
+                            .overlay(Circle().strokeBorder(Journal.ink, lineWidth: 2.5))
+                            .frame(width: 48, height: 48).contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(name) \(step) of 5").accessibilityAddTraits(step == value.wrappedValue ? .isSelected : [])
+                }
+            }
+        }
     }
 }
 
-/// The feeling's 24 words as a honeycomb, the ones you use most first.
+/// Step 2: the feeling's 24 words as a honeycomb, the ones you use most first.
 struct WordPicker: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var feeling: Feeling
     let counts: [String: Int]
-    let save: () -> Void
+    let next: () -> Void
     @State private var shown = false
 
     private var words: [String] {
@@ -164,7 +171,7 @@ struct WordPicker: View {
                 Text(roomy: (feeling.word ?? "Pick a word").uppercased(), gap: 4).font(.journal42).foregroundStyle(color)
                     .lineLimit(1).minimumScaleFactor(0.6).opacity(feeling.word == nil ? 0.7 : 1)
                 Spacer(minLength: 0)
-                JournalRound(label: "Save check-in", icon: .symbol("checkmark"), size: 72, action: save)
+                JournalRound(label: "Stress and drive", icon: .symbol("chevron.right"), size: 72, action: next)
                     .opacity(feeling.word == nil ? 0.3 : 1).disabled(feeling.word == nil)
             }
         }
