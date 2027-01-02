@@ -174,7 +174,7 @@ struct NativeSoulView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).deckScene()
             PillarCard(name: traits.isEmpty ? "Which three were you today?"
-                            : NativeLog.soulTraits.filter { traits[$0] != nil }.map(TraitChart.short).joined(separator: ", "),
+                            : TraitChart.reading(traits),
                        time: "", label: TraitChart.scale, color: Journal.soul, lines: 2) {
                 JournalRound(label: "Save triangle", icon: .symbol("checkmark"), size: 72, fill: Journal.soul, action: saveTriangle)
                     .opacity(traits.count == 3 ? 1 : 0.3).disabled(traits.count != 3)
@@ -258,6 +258,13 @@ struct TraitChart: View {
     var joined = true
     let choose: (String) -> Void
 
+    static func word(_ level: Int) -> String { ["good", "better", "best"][min(2, max(0, level - 1))] }
+
+    /// "Order best, Courage good"
+    static func reading(_ levels: [String: Int]) -> String {
+        NativeLog.soulTraits.compactMap { trait in levels[trait].map { short(trait) + " " + word($0) } }.joined(separator: ", ")
+    }
+
     private static let corners = ["King", "Warrior", "Magician", "Lover"]
     static func short(_ name: String) -> String {
         ["Blessing others": "Blessing", "Decisive action": "Decisive", "Self-awareness": "Self-aware"][name] ?? name
@@ -336,7 +343,7 @@ struct TraitChart: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(name + (weak ? ", needs work" : "") + (level.map { ", " + ["good", "better", "best"][min(2, max(0, $0 - 1))] } ?? "")).accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityLabel(name + (weak ? ", needs work" : "") + (level.map { ", " + Self.word($0) } ?? "")).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

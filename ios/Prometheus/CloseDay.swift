@@ -96,8 +96,8 @@ struct CloseDay: View {
         JournalCard(fill: Journal.soul) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(traits.isEmpty ? "Which three were you today?" : NativeLog.soulTraits.filter { traits[$0] != nil }.map(TraitChart.short).joined(separator: ", "))
-                        .font(.journal28()).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(traits.isEmpty ? "Which three were you today?" : TraitChart.reading(traits))
+                        .font(.journal28()).lineLimit(2, reservesSpace: true).minimumScaleFactor(0.7)
                     Spacer(minLength: 0)
                     Text("\(traits.count) of 3").font(.journal15(700)).lineLimit(1).layoutPriority(1)
                 }
