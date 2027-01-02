@@ -11,7 +11,10 @@ import SwiftUI
         let id: String
         let name: String
         let value: String
-        init(_ id: String, _ name: String, _ value: String = "") { self.id = id; self.name = name; self.value = value }
+        let fill: Color
+        init(_ id: String, _ name: String, _ value: String = "", fill: Color = Journal.bone) {
+            self.id = id; self.name = name; self.value = value; self.fill = fill
+        }
     }
 
     enum Side { case right, left }
@@ -232,12 +235,12 @@ private struct DeckFront: ViewModifier, Animatable {
         HStack(spacing: 12) {
             Text(roomy: strip.name).font(.journal28()).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
-            Text(strip.value).font(.journal15()).foregroundStyle(Journal.dark).lineLimit(1).layoutPriority(1)
+            Text(strip.value).font(.journal15()).foregroundStyle(strip.fill == Journal.bone ? Journal.dark : Journal.ink).lineLimit(1).layoutPriority(1)
         }
         .foregroundStyle(Journal.ink)
         .padding(.horizontal, 20).frame(height: JournalStrip.height)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .background(Journal.bone, in: RoundedRectangle(cornerRadius: 24))
+        .background(strip.fill, in: RoundedRectangle(cornerRadius: 24))
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 }

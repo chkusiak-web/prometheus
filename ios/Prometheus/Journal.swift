@@ -404,6 +404,7 @@ struct JournalStrip: Identifiable {
     let name: String
     var value = ""
     var hint = ""
+    var fill = Journal.bone
     let action: () -> Void
 
     static let height: CGFloat = 66
@@ -418,12 +419,12 @@ struct JournalStripView: View {
             HStack(spacing: 12) {
                 Text(roomy: strip.name).font(.journal28()).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
-                Text(strip.value).font(.journal15()).foregroundStyle(Journal.dark).lineLimit(1).layoutPriority(1)
+                Text(strip.value).font(.journal15()).foregroundStyle(strip.fill == Journal.bone ? Journal.dark : Journal.ink).lineLimit(1).layoutPriority(1)
             }
             .foregroundStyle(Journal.ink)
             .padding(.horizontal, 20).frame(height: JournalStrip.height)
             .padding(.top, JournalStrip.tuck)
-            .background(JournalCardShape(fill: Journal.bone))
+            .background(JournalCardShape(fill: strip.fill))
             .contentShape(RoundedRectangle(cornerRadius: 24))
         }
         .buttonStyle(.plain)

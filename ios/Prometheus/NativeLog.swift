@@ -72,7 +72,7 @@ final class NativeLog {
         change(&goals)
         return update { root in
             var all = root["yearGoals"] as? [String: Any] ?? [:]
-            all["body"] = goals.saved
+            all["body"] = (all["body"] as? [String: Any] ?? [:]).merging(goals.saved) { $1 }
             root["yearGoals"] = all
         }
     }

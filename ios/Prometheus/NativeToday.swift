@@ -42,11 +42,6 @@ extension NativeLog {
 }
 
 enum TodayFormat {
-    static let heroQuests = ["Run 5K every day", "Finish a book this week", "Call a different person every day",
-                             "No phone after 9 pm, all week", "Write 3,500 words this week", "Train 60 minutes every day",
-                             "10,000 steps every day", "Sleep 7h+ every night"]
-    static let heroSpoils = ["Dinner out / takeaway", "Brunch out", "Buy a book", "A concert or comedy show", "Bottle of wine"]
-
     /// "3 PM", "3:30 PM"
     static func time(_ minutes: Int) -> String {
         let m = ((minutes % 1440) + 1440) % 1440

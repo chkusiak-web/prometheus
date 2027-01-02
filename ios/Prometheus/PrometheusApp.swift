@@ -76,9 +76,7 @@ private struct PrometheusRootView: View {
                 } else if selection == .soul {
                     NativeSoulView(log: log)
                 } else {
-                    NativeHeroView(log: log, hidesTabs: $hidesTabs.animation(.deck)) { pillar in
-                        if let tab = PrometheusTab.allCases.first(where: { $0.rawValue.lowercased() == pillar }) { slide(to: tab) }
-                    }
+                    NativeHeroView(log: log)
                 }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

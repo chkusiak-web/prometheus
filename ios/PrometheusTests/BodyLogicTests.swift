@@ -56,6 +56,30 @@ final class BodyLogicTests: XCTestCase {
         XCTAssertEqual(YearGoals.short("2030-09-01"), "Sep 1")
     }
 
+    func testGoalStepsAndHabits() {
+        let root: [String: Any] = [
+            "yearGoals": ["mind": ["title": "Finish the book",
+                                   "steps": [["id": "b", "name": "Draft", "by": "2030-02-10"], ["id": "a", "name": "Outline", "by": "2030-01-10"],
+                                             ["id": "c", "name": "Notes", "by": "2030-01-05"], ["name": "No id", "by": "2030-01-01"]],
+                                   "habits": [["id": "h", "name": "Read", "times": 3], ["id": "m", "name": "Meet", "every": 14, "from": "2030-01-08"]]]],
+            "days": ["2030-01-04": ["blocks": [["id": "1", "goalId": "c", "done": true], ["id": "2", "goalId": "a", "done": false]]],
+                     "2030-01-09": ["blocks": [["id": "3", "goalId": "m", "done": true]]]]
+        ]
+        let plan = GoalPlan(root, pillar: "mind")!, done = GoalPlan.done(root)
+        XCTAssertNil(GoalPlan(root, pillar: "soul"))
+        XCTAssertEqual(done, ["c": ["2030-01-04"], "m": ["2030-01-09"]])
+        XCTAssertEqual(plan.open(done).map(\.id), ["a", "b"])
+        XCTAssertEqual(plan.left(in: "2030-01", done: done), 1)
+        // A late step still counts next month.
+        XCTAssertEqual(plan.left(in: "2030-02", done: done), 2)
+        let add = { (day: String, days: Int) in "2030-01-" + String(format: "%02d", Int(day.suffix(2))! + days) }
+        let shown = { (day: String) in plan.habits(on: day, done: done, add: add).map(\.id) }
+        XCTAssertEqual(shown("2030-01-07"), ["h"])
+        XCTAssertEqual(shown("2030-01-09"), ["h", "m"])
+        XCTAssertEqual(shown("2030-01-22"), ["h"])
+        XCTAssertEqual(shown("2030-01-23"), ["h", "m"])
+    }
+
     func testWeeklyWeights() {
         let days = (1...21).map { "d\($0)" }
         let weeks = BodyLogic.weeks(["d1": 210, "d3": 212, "d21": 205], days: days)
