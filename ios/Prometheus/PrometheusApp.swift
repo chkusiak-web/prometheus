@@ -51,8 +51,6 @@ private struct PrometheusRootView: View {
     @State private var log = NativeLog()
     @State private var selection: PrometheusTab = .today
     @State private var hidesTabs = false
-    /// The tabs already in the black journal look.
-    private var isBlack: Bool { [.today, .mind, .body, .soul].contains(selection) }
     /// The app day rolls at 4 AM. Rebuild the screens when it does, even if the app stays open.
     @State private var appDay = BodyDate.today
     @Environment(\.scenePhase) private var scenePhase
@@ -78,27 +76,19 @@ private struct PrometheusRootView: View {
                 } else if selection == .soul {
                     NativeSoulView(log: log)
                 } else {
-                    // Screens never scroll: each tab fits the space above the tab bar, and its one big
-                    // element (figure, wheel, sky, flame) takes whatever height is left. Panels may scroll.
-                    VStack(alignment: .leading, spacing: Spacing.block) {
-                            NativeHeroView(log: log)
-                        }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .frame(maxWidth: 520)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-                    .padding(.bottom, Spacing.block)
-                    .frame(maxWidth: .infinity)
+                    NativeHeroView(log: log, hidesTabs: $hidesTabs.animation(.deck)) { pillar in
+                        if let tab = PrometheusTab.allCases.first(where: { $0.rawValue.lowercased() == pillar }) { slide(to: tab) }
+                    }
                 }
-            }
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Each page carries its own ground along the rail.
-                .background((isBlack ? Journal.ink : Palette.bone).ignoresSafeArea())
+                .background(Journal.ink.ignoresSafeArea())
                 .id(selection).transition(.deckTab)
             }
             .foregroundStyle(Palette.ink)
-            .background((isBlack ? Journal.ink : Palette.bone).ignoresSafeArea())
-            .preferredColorScheme(isBlack ? .dark : nil)
+            .background(Journal.ink.ignoresSafeArea())
+            .preferredColorScheme(.dark)
             .stackToast(bottom: 64)
             .safeAreaInset(edge: .bottom, spacing: 0) { if !hidesTabs { tabBar.transition(.move(edge: .bottom)) } }
             .toolbar(.hidden, for: .navigationBar)
@@ -115,6 +105,7 @@ private struct PrometheusRootView: View {
             .task { if UserDefaults.standard.string(forKey: "mind") != nil { selection = .mind } }
             .task { if UserDefaults.standard.string(forKey: "body") != nil { selection = .body } }
             .task { if UserDefaults.standard.string(forKey: "soul") != nil { selection = .soul } }
+            .task { if UserDefaults.standard.string(forKey: "hero") != nil { selection = .hero } }
             .modifier(SmallPagePreview(log: log))
             #endif
             .alert("Could not save or load data", isPresented: Binding(get: { log.error != nil }, set: { if !$0 { log.error = nil } })) {
@@ -124,15 +115,19 @@ private struct PrometheusRootView: View {
         .font(.prometheusBody)
     }
 
+    private func slide(to tab: PrometheusTab) {
+        let tabs = PrometheusTab.allCases
+        Deck.tabForward = tabs.firstIndex(of: tab)! > tabs.firstIndex(of: selection)!
+        withAnimation(.deck) { selection = tab }
+    }
+
     /// Shapes only: the tab you're on is filled.
     private var tabBar: some View {
         HStack(spacing: 0) {
             ForEach(PrometheusTab.allCases) { tab in
                 let on = selection == tab, shape = PillarShape(tab.rawValue.lowercased())
                 Button {
-                    let tabs = PrometheusTab.allCases
-                    Deck.tabForward = tabs.firstIndex(of: tab)! > tabs.firstIndex(of: selection)!
-                    withAnimation(.deck) { selection = tab }
+                    slide(to: tab)
                 } label: {
                     shape.fill(on ? Journal.bone : .clear)
                         .overlay(shape.stroke(on ? Journal.bone : Journal.muted, style: StrokeStyle(lineWidth: 1.7, lineJoin: .round)))
