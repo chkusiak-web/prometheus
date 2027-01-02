@@ -464,11 +464,15 @@ struct FoodLog: View {
 
     /// The last six different things you logged, ready to add again as they were.
     private var recent: [[String: Any]] {
-        var seen = Set<String>()
-        return log.food.keys.sorted(by: >).prefix(60).lazy.flatMap { Array((log.food[$0] ?? []).reversed()) }.filter {
-            guard let name = $0["name"] as? String else { return false }
-            return seen.insert(name.lowercased()).inserted
-        }.prefix(6).map { $0 }
+        var seen = Set<String>(), found: [[String: Any]] = []
+        for day in log.food.keys.sorted(by: >).prefix(60) {
+            for entry in (log.food[day] ?? []).reversed() {
+                guard let name = entry["name"] as? String, seen.insert(name.lowercased()).inserted else { continue }
+                found.append(entry)
+                if found.count == 6 { return found }
+            }
+        }
+        return found
     }
 
     // MARK: Adding and changing
