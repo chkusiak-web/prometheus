@@ -109,18 +109,24 @@ struct NativeSoulView: View {
     private func card(weak: Set<String>) -> some View {
         let planned = DayPlan.order(log.blocks(today).filter { $0["pillar"] as? String == "soul" }, now: NativeLog.appMinutes)
         let done = log.blocks(today).last { $0["pillar"] as? String == "soul" && DayPlan.isDone($0) }
-        let onToday = Set(log.blocks(today).compactMap { $0["name"] as? String })
-        let ideas = log.questIdeas(today).filter { !onToday.contains($0.name) && weak.contains($0.trait ?? "") }
-        let quest = SoulLogic.pick(planned: planned.map(SoulLogic.Quest.init(block:)), ideas: ideas, anyDone: done != nil, skips: skips)
-        let doneTrait = done?["trait"] as? String
-        let trait = quest == nil ? doneTrait : quest?.trait
-        return PillarCard(name: quest?.name ?? "You did it. That's your quest for today.",
+        let waiting = log.stack.last { $0["pillar"] as? String == "soul" }
+        let taken = Set(log.blocks(today).compactMap { $0["name"] as? String } + log.stack.map(TaskStack.label))
+        let ideas = log.questIdeas(today).filter { !taken.contains($0.name) && weak.contains($0.trait ?? "") }
+        let quest = SoulLogic.pick(planned: planned.map(SoulLogic.Quest.init(block:)), ideas: ideas, resting: done != nil || waiting != nil, skips: skips)
+        let rest = done == nil ? waiting.map { TaskStack.label($0) + " is waiting in your tasks." } : "You did it. That's your quest for today."
+        let restTrait = done == nil ? TaskStack.Source(waiting?["source"]).value : done?["trait"] as? String
+        let trait = quest == nil ? restTrait : quest?.trait
+        // Only a quest on today's plan can be done now. An idea goes into your tasks, to plan for tomorrow.
+        let onPlan = quest?.id != nil
+        return PillarCard(name: quest?.name ?? rest ?? "No quests left",
                           time: quest?.start.map { Journal.clock($0) } ?? "",
                           label: trait.map(TraitChart.short) ?? "Soul",
                           color: quest != nil && trait.map(weak.contains) == true ? Journal.pillar("body") : Journal.soul,
                           lines: 3) {
-            JournalRound(label: quest.map { "Mark done: " + $0.name } ?? "Quest already done", icon: .symbol("checkmark"), size: 72,
-                         fill: Journal.soul) { if let quest { finish(quest) } }
+            JournalRound(label: quest.map { (onPlan ? "Mark done: " : "Add to tasks: ") + $0.name } ?? "Nothing to add",
+                         icon: .symbol(onPlan ? "checkmark" : "plus"), size: 72, fill: Journal.soul) {
+                if let quest { if onPlan { finish(quest) } else { keep(quest) } }
+            }
                 .opacity(quest == nil ? 0.3 : 1).disabled(quest == nil)
             JournalRound(label: "Another quest", icon: .symbol("chevron.right"), size: 72, fill: Color(hex: "#D8D2C6")) {
                 Deck.turn(.fling(.left))
@@ -130,18 +136,36 @@ struct NativeSoulView: View {
         .id(quest?.name).transition(.deckFront()).zIndex(Deck.level)
     }
 
+    /// Into the row of waiting tasks under the planner.
+    private func keep(_ quest: SoulLogic.Quest) {
+        let before = log.root[TaskStack.key], skipped = skips
+        Deck.turn(.fling(.right))
+        withAnimation(.smooth(duration: 0.5)) {
+            log.update { root in
+                var stack = TaskStack.items(root)
+                TaskStack.add(&stack, label: quest.name, pillar: "soul", source: .soul(trait: quest.trait ?? ""), minutes: quest.minutes)
+                root[TaskStack.key] = stack
+            }
+            skips = 0
+        }
+        completions += 1
+        say("Added to tasks") {
+            Deck.turn(entry: .from(.right))
+            withAnimation(.smooth(duration: 0.5)) {
+                _ = log.update { $0[TaskStack.key] = before }
+                skips = skipped
+            }
+        }
+    }
+
     private func finish(_ quest: SoulLogic.Quest) {
         let before = DayPlan.Snapshot(log.root, days: [today]), skipped = skips
         Deck.turn(.fling(.right))
         withAnimation(.smooth(duration: 0.5)) {
-            if let id = quest.id {
-                log.updateBlocks(today) { entries in
-                    guard let i = entries.firstIndex(where: { PlanMath.id($0) == id }) else { return }
-                    entries[i]["done"] = true
-                    entries[i]["doneAt"] = NativeTraining.now
-                }
-            } else {
-                log.addHabit(name: quest.name, pillar: "soul", minutes: quest.minutes, tag: "trait", value: quest.trait ?? "", done: true)
+            log.updateBlocks(today) { entries in
+                guard let i = entries.firstIndex(where: { PlanMath.id($0) == quest.id }) else { return }
+                entries[i]["done"] = true
+                entries[i]["doneAt"] = NativeTraining.now
             }
             skips = 0
         }

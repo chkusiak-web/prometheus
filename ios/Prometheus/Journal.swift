@@ -164,7 +164,10 @@ struct JournalRound: View {
             Group {
                 switch icon {
                 case .plan: PlanIcon().stroke(style: StrokeStyle(lineWidth: 2.8, lineCap: .round)).frame(width: 24, height: 24)
-                case .pencil: PencilIcon().stroke(style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round)).frame(width: 40, height: 40)
+                case .pencil:
+                    let big = size == 72
+                    PencilIcon().stroke(style: StrokeStyle(lineWidth: big ? 4.5 : 2.2, lineCap: .round, lineJoin: .round))
+                        .frame(width: big ? 40 : 26, height: big ? 40 : 26)
                 case .triangle: PillarShape("hero").stroke(style: StrokeStyle(lineWidth: 3.3, lineJoin: .round)).frame(width: 38, height: 38)
                 case .symbol(let name): Image(systemName: name).font(.system(size: size == 72 ? 24 : 19, weight: .bold))
                 }

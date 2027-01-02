@@ -161,11 +161,11 @@ enum SoulLogic {
         (0 ..< (lists.map(\.count).max() ?? 0)).flatMap { round in lists.compactMap { $0.indices.contains(round) ? $0[round] : nil } }
     }
 
-    /// The quest to show. Planned ones come first, then ideas; once today's are done it rests on nil
-    /// until you ask for another. Skipping goes around.
-    static func pick(planned: [Quest], ideas: [Quest], anyDone: Bool, skips: Int) -> Quest? {
+    /// The quest to show. Planned ones come first, then ideas; once one is done today, or an idea is waiting in
+    /// your tasks, it rests on nil until you ask for another. Skipping goes around.
+    static func pick(planned: [Quest], ideas: [Quest], resting: Bool, skips: Int) -> Quest? {
         var options: [Quest?] = planned + ideas
-        if planned.isEmpty && anyDone { options.insert(nil, at: 0) }
+        if planned.isEmpty && resting { options.insert(nil, at: 0) }
         return options.isEmpty ? nil : options[skips % options.count]
     }
 }
