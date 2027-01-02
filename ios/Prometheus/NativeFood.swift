@@ -827,7 +827,12 @@ struct FoodTargets: View {
     private static func shares(_ log: NativeLog) -> [String: Int] { log.root["macroTargets"] as? [String: Int] ?? ["p": 40, "c": 30, "f": 30] }
     private static func share(_ key: String, _ log: NativeLog) -> Int { min(100, max(0, shares(log)[key] ?? 0)) }
     static func grams(_ key: String, _ log: NativeLog) -> Double {
-        Double(log.foodTarget * share(key, log)) / (100 * (macros.first { $0.key == key }?.perGram ?? 4))
+        // A protein goal is fixed in grams. Carbs and fat split what's left of the day.
+        if let protein = log.goal(.protein) {
+            let rest = max(0, Double(log.foodTarget) - protein * 4), both = max(1, share("c", log) + share("f", log))
+            return key == "p" ? protein : rest * Double(share(key, log)) / Double(both) / (key == "f" ? 9 : 4)
+        }
+        return Double(log.foodTarget * share(key, log)) / (100 * (macros.first { $0.key == key }?.perGram ?? 4))
     }
 
     var body: some View {
@@ -847,7 +852,9 @@ struct FoodTargets: View {
                      : "\(gap.formatted()) calories not given to a meal yet")
                     .font(.journal15(600)).foregroundStyle(gap < 0 ? Journal.pillar("body") : Journal.text).frame(height: 44)
                 ForEach(Self.macros, id: \.key) { macro in
-                    JournalStep(name: macro.name, value: "\(Int(Self.grams(macro.key, log).rounded()))g", unit: "\(Self.share(macro.key, log))%") { up in swing(macro.key, up) }
+                    let grams = Self.grams(macro.key, log)
+                    JournalStep(name: macro.name, value: "\(Int(grams.rounded()))g",
+                                unit: "\(Int((100 * grams * macro.perGram / Double(log.foodTarget)).rounded()))%") { up in swing(macro.key, up) }
                 }
             }
             .padding(.bottom, 12)
@@ -881,8 +888,13 @@ struct FoodTargets: View {
 
     /// Five percent more or less, taken from or given to the biggest of the other two.
     private func swing(_ key: String, _ up: Bool) {
+        let goal = log.goal(.protein)
+        if key == "p", let goal {
+            log.changeGoals { $0.set(.protein, min(400, max(40, goal + (up ? 5 : -5))), from: BodyDate.today) }
+            return
+        }
         var shares = Self.shares(log)
-        guard let other = ["p", "c", "f"].filter({ $0 != key }).max(by: { (shares[$0] ?? 0) < (shares[$1] ?? 0) }) else { return }
+        guard let other = ["p", "c", "f"].filter({ $0 != key && (goal == nil || $0 != "p") }).max(by: { (shares[$0] ?? 0) < (shares[$1] ?? 0) }) else { return }
         let change = up ? 5 : -5, mine = (shares[key] ?? 0) + change, theirs = (shares[other] ?? 0) - change
         guard (0...100).contains(mine), (0...100).contains(theirs) else { return }
         shares[key] = mine

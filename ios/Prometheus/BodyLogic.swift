@@ -3,6 +3,7 @@ import Foundation
 /// Body's rules, kept apart from how it looks: the sleep dial, the weight line, and where a
 /// workout stands.
 enum BodyLogic {
+    /// Used when the year has no goals of its own.
     static let stepGoal = 10_000.0
     static let waterGoal = 8
     static let sleepGoal = 8 * 60

@@ -8,7 +8,7 @@ struct NativeHeroView: View {
     /// Slides along to a pillar's own tab.
     let open: (String) -> Void
 
-    private enum Screen: Equatable { case main, quest, goals, goal }
+    private enum Screen: Equatable { case main, quest, year, goals, goal }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var screen = Screen.main
@@ -22,6 +22,10 @@ struct NativeHeroView: View {
     @State private var opened = GoalDraft()
     @State private var confirmDelete = false
     @State private var completions = 0
+    /// The year page: whose goals, which month is on top, and the month being changed.
+    @State private var yearPillar = "body"
+    @State private var month = String(BodyDate.today.prefix(7))
+    @State private var changing: String?
 
     private var today: String { BodyDate.today }
     private var dates: [String] { BodyDate.week(today) }
@@ -33,6 +37,7 @@ struct NativeHeroView: View {
                 if screen == .main {
                     JournalRound(label: "Settings", icon: .symbol("slider.horizontal.3")) { settings = true }
                 } else {
+                    if screen == .year { HStack(spacing: 0) { ForEach(["mind", "body", "soul"], id: \.self, content: yearKind) } }
                     JournalRound(label: "Close", icon: .symbol("plus"), turned: true, action: close)
                 }
             }
@@ -40,6 +45,7 @@ struct NativeHeroView: View {
                 switch screen {
                 case .main: main.transition(.deckScreen)
                 case .quest: questPage.transition(.deckScreen).zIndex(1)
+                case .year: yearPage.transition(.deckScreen).zIndex(1)
                 case .goals: goalsPage.transition(.deckScreen).zIndex(1)
                 case .goal: goalPage.transition(.deckScreen).zIndex(2)
                 }
@@ -53,6 +59,7 @@ struct NativeHeroView: View {
         .onChange(of: typing) { _, now in hidesTabs = now }
         .onDisappear { hidesTabs = false }
         .deckCover(isPresented: $settings) { SettingsPage(log: log) }
+        .deckCover(item: $changing) { WeightGoal(log: log, month: $0) }
         .sensoryFeedback(.success, trigger: completions)
         #if DEBUG
         // Simulator checks: launch with -hero and one of these to land there.
@@ -60,6 +67,9 @@ struct NativeHeroView: View {
             switch UserDefaults.standard.string(forKey: "hero") {
             case "quest": go(.quest)
             case "own": go(.quest); own = true
+            case "year": openYear()
+            case "february": openYear(); show("2027-02")
+            case "change": openYear(); changing = month
             case "goals": go(.goals)
             case "goal": edit(goals.isEmpty ? nil : 0)
             default: break
@@ -72,7 +82,8 @@ struct NativeHeroView: View {
         switch screen {
         case .main: "Hero"
         case .quest: "Quest"
-        case .goals: "Goals"
+        case .year: year
+        case .goals: "Weekly goals"
         case .goal: goal.index == nil ? "New goal" : "Edit goal"
         }
     }
@@ -121,7 +132,7 @@ struct NativeHeroView: View {
                 HStack(spacing: 16) { ForEach(scores, id: \.0) { bar($0.0, $0.1) } }
             }
             .padding(.bottom, 12).deckScene()
-            JournalStack(strips: [JournalStrip(id: "goals", name: "Goals", value: goals.isEmpty ? "None yet" : "\(goals.count)") {
+            JournalStack(strips: yearStrip + [JournalStrip(id: "goals", name: "Weekly goals", value: goals.isEmpty ? "None yet" : "\(goals.count)") {
                 toast = nil
                 go(.goals)
             }]) { questCard }
@@ -337,6 +348,123 @@ struct NativeHeroView: View {
                 }
             }
         }
+    }
+
+    // MARK: The year
+
+    private var year: String { String(today.prefix(4)) }
+
+    private var yearStrip: [JournalStrip] {
+        guard let next = log.yearGoals?.checkpoint(on: today) else { return [] }
+        return [JournalStrip(id: "year", name: year, value: "\(Self.pounds(next.pounds)) lb by \(YearGoals.short(next.date))", hint: "Opens your goals for the year", action: openYear)]
+    }
+
+    private static func pounds(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1))) }
+
+    private func openYear() {
+        toast = nil
+        yearPillar = "body"
+        month = String(today.prefix(7))
+        go(.year)
+    }
+
+    private func show(_ next: String) {
+        Deck.shuffle()
+        withAnimation(.deckAround) { month = next }
+    }
+
+    private func yearKind(_ name: String) -> some View {
+        let on = yearPillar == name, color = on ? Journal.pillar(name) : Journal.text
+        return Button {
+            guard !on else { return }
+            Deck.turn(.fling(.left), entry: .from(.right))
+            withAnimation(.deck) { yearPillar = name }
+        } label: {
+            PillarShape(name).fill(on ? color : .clear)
+                .overlay(PillarShape(name).stroke(color, style: StrokeStyle(lineWidth: 2.4, lineJoin: .round)))
+                .frame(width: 32, height: 32).frame(width: 44, height: 48).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Journal.pillarName(name) + " goals").accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// A deck of months: this one on top, the rest of the year under it, and the ones behind you last.
+    private var yearPage: some View {
+        let goals = yearPillar == "body" ? log.yearGoals : nil
+        let all = goals?.months ?? [], current = String(today.prefix(7))
+        let order = all.filter { $0 >= current } + all.filter { $0 < current }
+        return GeometryReader { space in
+            let front = max(416, space.size.height - 3 * JournalStrip.height - 14)
+            ScrollViewReader { scroll in
+                ScrollView(showsIndicators: false) {
+                    JournalStack(strips: order.filter { $0 != month }.map { item in
+                        JournalStrip(id: "month " + item, name: YearGoals.name(item), value: monthPounds(item, goals), hint: "Brings it to the front") {
+                            show(item)
+                            withAnimation(.deck) { scroll.scrollTo("top", anchor: .top) }
+                        }
+                    }) {
+                        Group {
+                            if let goals { monthCard(month, goals) } else { emptyYear }
+                        }
+                        .frame(height: goals == nil ? space.size.height - 14 : front)
+                        .id(goals == nil ? yearPillar : month)
+                        .transition(.deckFront(goals == nil ? nil : Deck.Face("month " + month, YearGoals.name(month), monthPounds(month, goals))))
+                        .zIndex(Deck.level)
+                    }
+                    .padding(.horizontal, Journal.margin).id("top")
+                }
+                .scrollBounceBehavior(.basedOnSize).padding(.horizontal, -Journal.margin)
+            }
+        }
+    }
+
+    private func monthPounds(_ month: String, _ goals: YearGoals?) -> String {
+        goals?.checkpoint(on: YearGoals.day(in: month, today: today)).map { Self.pounds($0.pounds) + " lb" } ?? ""
+    }
+
+    private func monthCard(_ month: String, _ goals: YearGoals) -> some View {
+        let day = YearGoals.day(in: month, today: today), next = goals.checkpoint(on: day)
+        let number = { (key: YearGoals.Key) in goals.value(key, on: day).map { Int($0).formatted() } ?? "–" }
+        let gap = today.hasPrefix(month) ? log.weekWeight().flatMap { now in next.map { now - $0.pounds } } : nil
+        let sleep = goals.value(.sleep, on: day).map { ($0 / 60).formatted(.number.precision(.fractionLength(0...2))) } ?? "–"
+        return Button { changing = month } label: {
+            JournalCard(fill: Journal.pillar("body"), bottom: 8) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top, spacing: 8) {
+                        JournalTitle(text: YearGoals.name(month), lines: 1)
+                        Text(gap.map { $0 > 0.05 ? "\(Self.pounds($0)) lb to go" : "Reached" } ?? next.map { "by " + YearGoals.short($0.date) } ?? "")
+                            .font(.journal15(700)).lineLimit(1).fixedSize().padding(.top, 2)
+                    }
+                    Spacer(minLength: 8)
+                    Text(next.map { Self.pounds($0.pounds) } ?? "–")
+                        .font(Font(Archivo.uiFont(128, weight: 900, width: 62))).monospacedDigit().lineLimit(1).fixedSize()
+                        // Digits have no tails, so the line's empty top and bottom go.
+                        .padding(.vertical, -22)
+                    Spacer(minLength: 8)
+                    line("Eat", "\(number(.kcal)) cal, \(number(.protein)) g protein")
+                    line("Train", "\(number(.lifts)) days a week")
+                    line("Move", "\(number(.steps)) steps")
+                    line("Recover", "\(sleep) hr, \(number(.nights)) nights")
+                    line("Track", "Scale and meals, daily")
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 24))
+        }
+        .buttonStyle(.plain).accessibilityHint("Changes these goals")
+    }
+
+    private func line(_ name: String, _ value: String) -> some View {
+        HStack(spacing: 12) {
+            Text(name).font(.journal28()).lineLimit(1)
+            Spacer(minLength: 0)
+            Text(value).font(.journal15()).lineLimit(1)
+        }
+        .frame(height: 45)
+        .overlay(alignment: .top) { Rectangle().fill(Journal.ink.opacity(0.22)).frame(height: 1) }
+    }
+
+    private var emptyYear: some View {
+        JournalCard(fill: Journal.pillar(yearPillar)) { JournalTitle(text: "No \(Journal.pillarName(yearPillar)) goals yet") }
     }
 
     // MARK: Goals

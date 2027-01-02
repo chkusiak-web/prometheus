@@ -31,7 +31,7 @@ extension NativeLog {
         let meals = Set(entries.compactMap { ($0["meal"] as? String)?.lowercased() })
         guard ["breakfast", "lunch", "dinner"].allSatisfy(meals.contains) else { return false }
         let total = entries.reduce(0.0) { $0 + (($1["kcal"] as? Double) ?? Double($1["kcal"] as? Int ?? 0)) }
-        return abs(total - Double(foodTarget)) <= 50
+        return abs(total - Double(foodTarget(on: date))) <= 50
     }
 
     /// Minutes since midnight of the app day (past 1440 between midnight and the 4 AM rollover).

@@ -127,8 +127,8 @@ struct NativeBodyView: View {
             ring("Food", log.caloriesToday.formatted(), Double(log.caloriesToday) / Double(log.foodTarget)) { toast = nil; go(.food(.typing)) }
             ring("Water", "\(water)/\(BodyLogic.waterGoal)", Double(water) / Double(BodyLogic.waterGoal)) { open(.water) }
             Spacer(minLength: 0)
-            ring("Sleep", sleepToday.map(Self.clock) ?? "–", Double(sleepToday ?? 0) / Double(BodyLogic.sleepGoal)) { open(.sleep) }
-            ring("Steps", steps.map { Int($0).formatted() } ?? "–", (steps ?? 0) / BodyLogic.stepGoal, action: nil)
+            ring("Sleep", sleepToday.map(Self.clock) ?? "–", Double(sleepToday ?? 0) / log.sleepGoal) { open(.sleep) }
+            ring("Steps", steps.map { Int($0).formatted() } ?? "–", (steps ?? 0) / log.stepGoal, action: nil)
         }
     }
 
@@ -299,7 +299,7 @@ struct NativeBodyView: View {
 
     private var weightCard: some View {
         let value = Double(lbs) ?? 0, good = BodyLogic.weightRange.contains(value)
-        let goal = (log.root["plan"] as? [String: Any])?["goal"] as? Double ?? 200
+        let goal = log.weightGoal
         // The last eight whole weeks, then what you're typing.
         let days = (1...56).reversed().map { BodyDate.add(today, days: -$0) }
         return LogCard {

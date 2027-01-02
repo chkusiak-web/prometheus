@@ -22,6 +22,38 @@ final class BodyLogicTests: XCTestCase {
         XCTAssertEqual(BodyLogic.typed("1", into: "12345", fresh: false), "12345")
     }
 
+    func testYearGoals() {
+        let root: [String: Any] = ["yearGoals": ["body": [
+            "weights": ["2030-01-31": 190.0, "2030-02-28": 182.0, "2030-03-10": 180.0, "2030-03-31": 179.0],
+            "from": ["2030-01-01": ["steps": 6000.0, "lifts": 2.0], "2030-02-01": ["steps": 8000.0]]
+        ]]]
+        var goals = YearGoals(root)!
+        XCTAssertNil(YearGoals([:]))
+        XCTAssertNil(YearGoals(root, pillar: "mind"))
+        XCTAssertEqual(goals.months, ["2030-01", "2030-02", "2030-03"])
+        // A target holds until a later one changes it, and stops with the year.
+        XCTAssertNil(goals.value(.steps, on: "2029-12-31"))
+        XCTAssertEqual(goals.value(.steps, on: "2030-01-31"), 6000)
+        XCTAssertEqual(goals.value(.steps, on: "2030-03-05"), 8000)
+        XCTAssertEqual(goals.value(.lifts, on: "2030-03-31"), 2)
+        XCTAssertNil(goals.value(.lifts, on: "2030-04-01"))
+        // Two checkpoints in one month take turns.
+        XCTAssertEqual(goals.checkpoint(on: "2030-03-10")?.pounds, 180)
+        XCTAssertEqual(goals.checkpoint(on: "2030-03-11")?.pounds, 179)
+        XCTAssertNil(goals.checkpoint(on: "2030-04-01"))
+        XCTAssertEqual(goals.pace(on: "2030-01-10")!, 2, accuracy: 0.001)
+        XCTAssertEqual(goals.pace(on: "2030-02-10")!, 2, accuracy: 0.001)
+        // January's change leaves February alone.
+        goals.set(.steps, 7000, from: "2030-01-15")
+        XCTAssertEqual(goals.value(.steps, on: "2030-01-14"), 6000)
+        XCTAssertEqual(goals.value(.steps, on: "2030-01-20"), 7000)
+        XCTAssertEqual(goals.value(.steps, on: "2030-02-01"), 8000)
+        XCTAssertEqual(YearGoals(["yearGoals": ["body": goals.saved]])?.value(.steps, on: "2030-01-20"), 7000)
+        XCTAssertEqual(YearGoals.day(in: "2030-01", today: "2030-01-15"), "2030-01-15")
+        XCTAssertEqual(YearGoals.day(in: "2030-02", today: "2030-01-15"), "2030-02-01")
+        XCTAssertEqual(YearGoals.short("2030-09-01"), "Sep 1")
+    }
+
     func testWeeklyWeights() {
         let days = (1...21).map { "d\($0)" }
         let weeks = BodyLogic.weeks(["d1": 210, "d3": 212, "d21": 205], days: days)

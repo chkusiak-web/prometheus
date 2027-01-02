@@ -6,22 +6,26 @@ import SwiftUI
 struct WeightGoal: View {
     @Environment(\.closePage) private var dismiss
     let log: NativeLog
+    /// The month to change, when the year has goals: "2030-02".
+    var month = String(BodyDate.today.prefix(7))
     @State private var toast: JournalToast?
     @State private var small = ""
     @State private var big = ""
 
     private var today: String { BodyDate.today }
     private var plan: [String: Any] { log.root["plan"] as? [String: Any] ?? [:] }
-    private var goal: Double { plan["goal"] as? Double ?? 200 }
-    private var pace: Double { plan["pace"] as? Double ?? 1.5 }
+    private var day: String { YearGoals.day(in: month, today: today) }
+    private var checkpoint: (date: String, pounds: Double)? { log.yearGoals?.checkpoint(on: day) }
+    private var goal: Double { checkpoint?.pounds ?? plan["goal"] as? Double ?? 200 }
+    private var pace: Double { log.yearGoals?.pace(on: today) ?? plan["pace"] as? Double ?? 1.5 }
     private var maintenance: Int { plan["maint"] as? Int ?? 3150 }
     private var floor: Int { plan["floor"] as? Int ?? 1800 }
 
     var body: some View {
         let weights = log.root["weights"] as? [String: Double] ?? [:]
-        let now = mean(weights, 0..<7), before = mean(weights, 7..<14)
+        let now = log.weekWeight(), before = log.weekWeight(back: 7)
         let lost = now.flatMap { now in before.map { $0 - now } }
-        JournalPage("Weight goal", toast: $toast, close: { dismiss() }) {
+        JournalPage(checkpoint == nil ? "Weight goal" : YearGoals.name(month) + " goals", toast: $toast, close: { dismiss() }) {
             JournalFill {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .top) {
@@ -33,11 +37,13 @@ struct WeightGoal: View {
                     WeightLine(weeks: BodyLogic.weeks(weights, days: (1...56).reversed().map { BodyDate.add(today, days: -$0) }),
                                now: now, goal: goal)
                         .frame(minHeight: 150, maxHeight: .infinity).padding(.vertical, 12)
-                    JournalStep(name: "Goal", value: goal.formatted(), unit: "lb") { set("goal", min(1500, max(50, goal + ($0 ? 1 : -1)))) }
-                    JournalStep(name: "Lose", value: pace.formatted(), unit: "lb a week") { set("pace", min(5, max(0, pace + ($0 ? 0.25 : -0.25)))) }
-                    JournalStep(name: "Lift", value: "\(log.liftingTarget)", unit: "days a week") { set("workouts", min(7, max(1, log.liftingTarget + ($0 ? 1 : -1)))) }
-                    JournalStep(name: "Maintenance", value: maintenance.formatted(), unit: "cal") { set("maint", min(10_000, max(floor, maintenance + ($0 ? 50 : -50)))) }
-                    JournalStep(name: "Never under", value: floor.formatted(), unit: "cal") { set("floor", min(maintenance, max(800, floor + ($0 ? 50 : -50)))) }
+                    if let checkpoint { targets(checkpoint) } else {
+                        JournalStep(name: "Goal", value: goal.formatted(), unit: "lb") { set("goal", min(1500, max(50, goal + ($0 ? 1 : -1)))) }
+                        JournalStep(name: "Lose", value: pace.formatted(), unit: "lb a week") { set("pace", min(5, max(0, pace + ($0 ? 0.25 : -0.25)))) }
+                        JournalStep(name: "Lift", value: "\(log.liftingTarget)", unit: "days a week") { set("workouts", min(7, max(1, log.liftingTarget + ($0 ? 1 : -1)))) }
+                        JournalStep(name: "Maintenance", value: maintenance.formatted(), unit: "cal") { set("maint", min(10_000, max(floor, maintenance + ($0 ? 50 : -50)))) }
+                        JournalStep(name: "Never under", value: floor.formatted(), unit: "cal") { set("floor", min(maintenance, max(800, floor + ($0 ? 50 : -50)))) }
+                    }
                     rewards(weights, lost: lost)
                 }
             }
@@ -51,9 +57,26 @@ struct WeightGoal: View {
 
     private static func one(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(1))) }
 
-    private func mean(_ weights: [String: Double], _ back: Range<Int>) -> Double? {
-        let found = back.compactMap { weights[BodyDate.add(today, days: -$0)] }
-        return found.isEmpty ? nil : found.reduce(0, +) / Double(found.count)
+    /// This month's own numbers. A change holds until a later month's target takes over.
+    @ViewBuilder private func targets(_ checkpoint: (date: String, pounds: Double)) -> some View {
+        JournalStep(name: "Weigh", value: Self.one(checkpoint.pounds), unit: "lb by \(YearGoals.short(checkpoint.date))") { up in
+            log.changeGoals { $0.set(pounds: min(700, max(50, checkpoint.pounds + (up ? 0.5 : -0.5))), by: checkpoint.date) }
+        }
+        target("Eat", .kcal, "cal", 50, Double(floor)...10_000) { Int($0).formatted() }
+        target("Protein", .protein, "g a day", 5, 40...400) { Int($0).formatted() }
+        target("Lift", .lifts, "days a week", 1, 1...7) { Int($0).formatted() }
+        target("Steps", .steps, "a day", 500, 500...50_000) { Int($0).formatted() }
+        target("Sleep", .sleep, "hours", 15, 240...660) { NativeBodyView.clock(Int($0)) }
+        target("Nights", .nights, "a week", 1, 1...7) { Int($0).formatted() }
+    }
+
+    @ViewBuilder private func target(_ name: String, _ key: YearGoals.Key, _ unit: String, _ step: Double, _ range: ClosedRange<Double>,
+                                     _ text: (Double) -> String) -> some View {
+        if let value = log.goal(key, on: day) {
+            JournalStep(name: name, value: text(value), unit: unit) { up in
+                log.changeGoals { $0.set(key, min(range.upperBound, max(range.lowerBound, value + (up ? step : -step))), from: day) }
+            }
+        }
     }
 
     private func number(_ value: String, _ label: String, _ color: Color, _ side: HorizontalAlignment) -> some View {
@@ -82,7 +105,7 @@ struct WeightGoal: View {
         let lifted = log.liftDays(in: week), lifts = log.liftingTarget
         reward($small, "Weighed \(weighed) of 6 days, food \(ate) of 6, lifted \(lifted) of \(lifts)",
                earned: weighed >= 6 && ate >= 6 && lifted >= lifts)
-        reward($big, lost.map { "\(Self.one(max(0, $0))) of \(pace.formatted()) lb this week" } ?? "For keeping your pace",
+        reward($big, lost.map { "\(Self.one(max(0, $0))) of \(Self.one(pace)) lb this week" } ?? "For keeping your pace",
                earned: lost.map { pace > 0 && $0 >= pace - 0.25 } ?? false)
     }
 
