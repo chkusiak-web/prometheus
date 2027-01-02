@@ -821,7 +821,11 @@ struct FoodTargets: View {
     private static let meals = ["Breakfast", "Lunch", "Dinner", "Snack"]
 
     static func meals(_ log: NativeLog) -> [String: Int] {
-        log.root["mealTargets"] as? [String: Int] ?? ["Breakfast": 500, "Lunch": 700, "Dinner": 900, "Snack": 300]
+        if let saved = log.root["mealTargets"] as? [String: Int] { return saved }
+        // Until you set your own, the meals share out whatever the day's target is.
+        let share = { (parts: Int) in Int((Double(log.foodTarget * parts) / 24 / 50).rounded()) * 50 }
+        let breakfast = share(5), lunch = share(7), dinner = share(9)
+        return ["Breakfast": breakfast, "Lunch": lunch, "Dinner": dinner, "Snack": max(0, log.foodTarget - breakfast - lunch - dinner)]
     }
     static func meal(_ name: String, _ log: NativeLog) -> Int { min(10_000, max(0, meals(log)[name] ?? 0)) }
     private static func shares(_ log: NativeLog) -> [String: Int] { log.root["macroTargets"] as? [String: Int] ?? ["p": 40, "c": 30, "f": 30] }

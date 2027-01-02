@@ -48,7 +48,12 @@ struct YearGoals {
     }
 
     /// Changes a target from a day on. A later date that already changes it still does.
-    mutating func set(_ key: Key, _ value: Double, from day: String) { from[day, default: [:]][key.rawValue] = value }
+    /// Changing it back to what already held leaves nothing behind.
+    mutating func set(_ key: Key, _ value: Double, from day: String) {
+        from[day]?[key.rawValue] = nil
+        if self.value(key, on: day) != value { from[day, default: [:]][key.rawValue] = value }
+        if from[day]?.isEmpty == true { from[day] = nil }
+    }
     mutating func set(pounds: Double, by date: String) { weights[date] = pounds }
 
     /// "January"

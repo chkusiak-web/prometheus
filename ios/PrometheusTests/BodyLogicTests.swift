@@ -49,6 +49,8 @@ final class BodyLogicTests: XCTestCase {
         XCTAssertEqual(goals.value(.steps, on: "2030-01-20"), 7000)
         XCTAssertEqual(goals.value(.steps, on: "2030-02-01"), 8000)
         XCTAssertEqual(YearGoals(["yearGoals": ["body": goals.saved]])?.value(.steps, on: "2030-01-20"), 7000)
+        goals.set(.steps, 6000, from: "2030-01-15")
+        XCTAssertNil(goals.from["2030-01-15"])
         XCTAssertEqual(YearGoals.day(in: "2030-01", today: "2030-01-15"), "2030-01-15")
         XCTAssertEqual(YearGoals.day(in: "2030-02", today: "2030-01-15"), "2030-02-01")
         XCTAssertEqual(YearGoals.short("2030-09-01"), "Sep 1")
