@@ -152,16 +152,28 @@ extension NativeLog {
         return scores
     }
 
-    /// The weakest trait this week; ties rotate by date.
-    func weakestTrait(_ today: String = BodyDate.today, excluding: Set<String> = []) -> String? {
-        let scores = traitScores(today)
-        let offset = (Int(today.suffix(2)) ?? 0) % Self.soulTraits.count
-        let order = Self.soulTraits.indices.map { Self.soulTraits[($0 + offset) % Self.soulTraits.count] }
-            .filter { !excluding.contains($0) }
-        return order.reduce(order.first) { best, trait in
-            guard let best else { return trait }
-            return scores[trait, default: 0] < scores[best, default: 0] ? trait : best
+    /// The traits you said need work.
+    var weakSpots: Set<String> { Set(root["weakTraits"] as? [String] ?? []).intersection(Self.soulTraits) }
+
+    /// The traits to train, neediest first: the least in your triangles this month, then the least trained this week.
+    func trainingTraits(_ today: String = BodyDate.today) -> [String] {
+        var lived: [String: Int] = [:], trained: [String: Int] = [:]
+        for offset in 0..<30 {
+            let day = BodyDate.add(today, days: -offset)
+            for trait in dayMap[day]?["triangle"] as? [String] ?? [] { lived[trait, default: 0] += 1 }
+            guard offset < 7 else { continue }
+            for block in blocks(day) where block["done"] as? Bool == true {
+                if let trait = block["trait"] as? String { trained[trait, default: 0] += 1 }
+            }
         }
+        return SoulLogic.training(Self.soulTraits, weak: weakSpots, lived: lived, trained: trained, day: Int(today.suffix(2)) ?? 0)
+    }
+
+    /// Quests to offer, taking turns between the traits that need it.
+    func questIdeas(_ today: String = BodyDate.today) -> [SoulLogic.Quest] {
+        SoulLogic.deal(trainingTraits(today).map { trait in
+            questRotation(trait).map { SoulLogic.Quest(id: nil, name: $0.text, trait: trait, minutes: SoulLogic.minutes($0.size)) }
+        })
     }
 
     /// A trait's quests, longest-not-done first (never-done first), your own quests included. Each is (size, text).

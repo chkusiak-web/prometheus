@@ -121,6 +121,19 @@ enum SoulLogic {
         return scores.map { max(0, $0) / peak }
     }
 
+    /// The traits to train, the one that needs it most first. Only your weak spots once you've picked them, otherwise
+    /// every trait. `lived` counts how often each was in your daily triangle, `trained` its recent quests; ties rotate by day.
+    static func training(_ traits: [String], weak: Set<String>, lived: [String: Int], trained: [String: Int], day: Int) -> [String] {
+        let pool = traits.indices.map { traits[($0 + day) % traits.count] }.filter { weak.isEmpty || weak.contains($0) }
+        let need = { (trait: String) in lived[trait, default: 0] + trained[trait, default: 0] }
+        return pool.enumerated().sorted { (need($0.element), $0.offset) < (need($1.element), $1.offset) }.map(\.element)
+    }
+
+    /// One from each list in turn, until they run out.
+    static func deal<Item>(_ lists: [[Item]]) -> [Item] {
+        (0 ..< (lists.map(\.count).max() ?? 0)).flatMap { round in lists.compactMap { $0.indices.contains(round) ? $0[round] : nil } }
+    }
+
     /// The quest to show. Planned ones come first, then ideas; once today's are done it rests on nil
     /// until you ask for another. Skipping goes around.
     static func pick(planned: [Quest], ideas: [Quest], anyDone: Bool, skips: Int) -> Quest? {

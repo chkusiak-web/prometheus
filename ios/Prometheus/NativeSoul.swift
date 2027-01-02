@@ -6,11 +6,13 @@ import SwiftUI
 struct NativeSoulView: View {
     let log: NativeLog
 
-    private enum Screen: Equatable { case chart, triangle, trait(String) }
+    private enum Screen: Equatable { case chart, triangle, weak, trait(String) }
 
     @State private var screen = Screen.chart
     @State private var toast: JournalToast?
     @State private var traits: Set<String> = []
+    /// Weak spots being picked.
+    @State private var weak: Set<String> = []
     /// How many quests you've skipped past.
     @State private var skips = 0
     @State private var completions = 0
@@ -21,12 +23,13 @@ struct NativeSoulView: View {
     var body: some View {
         VStack(spacing: 18) {
             JournalHeader(title, toast: $toast) {
-                if screen != .chart { JournalRound(label: "Close", icon: .symbol("plus"), turned: true, action: close).transition(.scale(scale: 0.5).combined(with: .opacity)) }
+                if screen == .chart { JournalRound(label: "Choose your weak spots", icon: .pencil, action: openWeak).transition(.scale(scale: 0.5).combined(with: .opacity)) } else { JournalRound(label: "Close", icon: .symbol("plus"), turned: true, action: close).transition(.scale(scale: 0.5).combined(with: .opacity)) }
             }
             ZStack {
                 switch screen {
                 case .chart: chart.transition(.deckScreen)
                 case .triangle: triangle.transition(.deckScreen).zIndex(1)
+                case .weak: weakPage.transition(.deckScreen).zIndex(1)
                 case .trait(let name):
                     TaskPicks(log: log, name: name, pillar: "soul", items: quests(in: name), say: say).transition(.deckScreen).zIndex(1)
                 }
@@ -38,12 +41,13 @@ struct NativeSoulView: View {
         .background(Journal.ink.ignoresSafeArea())
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .sensoryFeedback(.success, trigger: completions)
-        .sensoryFeedback(.selection, trigger: traits)
+        .sensoryFeedback(.selection, trigger: traits).sensoryFeedback(.selection, trigger: weak)
         #if DEBUG
         // Simulator checks: launch with -soul and one of these to land there.
         .task {
             switch UserDefaults.standard.string(forKey: "soul") {
             case "triangle": openTriangle(); traits = ["Courage", "Learning", "Creativity"]
+            case "weak": openWeak()
             case "trait": go(.trait("Connection"))
             default: break
             }
@@ -55,6 +59,7 @@ struct NativeSoulView: View {
         switch screen {
         case .chart: "Soul"
         case .triangle: "Triangle"
+        case .weak: "Weak spots"
         case .trait(let name): name
         }
     }
@@ -68,6 +73,9 @@ struct NativeSoulView: View {
         if screen == .triangle, traits != saved, !traits.isEmpty {
             let draft = traits
             say("Not saved") { traits = draft; go(.triangle) }
+        } else if screen == .weak, weak != log.weakSpots {
+            let draft = weak
+            say("Not saved") { weak = draft; go(.weak) }
         }
         go(.chart)
     }
@@ -79,11 +87,13 @@ struct NativeSoulView: View {
     // MARK: The chart
 
     private var chart: some View {
-        let scores = log.traitScores(today), weakest = log.weakestTrait(today)
+        let scores = log.traitScores(today), picked = log.weakSpots
+        // Your own weak spots glow. Until you pick some, the trait least in your triangles does.
+        let weak = picked.isEmpty ? Set(log.trainingTraits(today).prefix(1)) : picked
         return VStack(spacing: 0) {
             ZStack {
                 TraitChart(selected: [], sky: TraitChart.Sky(reach: SoulLogic.reach(NativeLog.soulTraits.map { scores[$0, default: 0] }),
-                                                             weakest: weakest, closed: saved)) { name in
+                                                             weak: weak, closed: saved)) { name in
                     toast = nil
                     go(.trait(name))
                 }
@@ -91,26 +101,23 @@ struct NativeSoulView: View {
                              fill: Journal.soul, action: openTriangle)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).deckScene()
-            TimelineView(.everyMinute) { _ in ZStack(alignment: .bottom) { card(weakest: weakest) } }.deckItem(0)
+            TimelineView(.everyMinute) { _ in ZStack(alignment: .bottom) { card(weak: weak) } }.deckItem(0)
         }
         .padding(.bottom, 14)
     }
 
-    private func card(weakest: String?) -> some View {
+    private func card(weak: Set<String>) -> some View {
         let planned = DayPlan.order(log.blocks(today).filter { $0["pillar"] as? String == "soul" }, now: NativeLog.appMinutes)
         let done = log.blocks(today).last { $0["pillar"] as? String == "soul" && DayPlan.isDone($0) }
         let onToday = Set(log.blocks(today).compactMap { $0["name"] as? String })
-        let ideas = weakest.map { trait in
-            log.questRotation(trait).filter { !onToday.contains($0.text) }
-                .map { SoulLogic.Quest(id: nil, name: $0.text, trait: trait, minutes: SoulLogic.minutes($0.size)) }
-        } ?? []
+        let ideas = log.questIdeas(today).filter { !onToday.contains($0.name) && weak.contains($0.trait ?? "") }
         let quest = SoulLogic.pick(planned: planned.map(SoulLogic.Quest.init(block:)), ideas: ideas, anyDone: done != nil, skips: skips)
         let doneTrait = done?["trait"] as? String
         let trait = quest == nil ? doneTrait : quest?.trait
         return PillarCard(name: quest?.name ?? "You did it. \(doneTrait.map(TraitChart.short) ?? "Your soul") just grew.",
                           time: quest?.start.map { Journal.clock($0) } ?? "",
                           label: trait.map(TraitChart.short) ?? "Soul",
-                          color: quest != nil && trait == weakest ? Journal.pillar("body") : Journal.soul,
+                          color: quest != nil && trait.map(weak.contains) == true ? Journal.pillar("body") : Journal.soul,
                           lines: 3) {
             JournalRound(label: quest.map { "Mark done: " + $0.name } ?? "Quest already done", icon: .symbol("checkmark"), size: 72,
                          fill: Journal.soul) { if let quest { finish(quest) } }
@@ -177,6 +184,40 @@ struct NativeSoulView: View {
         .padding(.bottom, 14)
     }
 
+    // MARK: Weak spots
+
+    private func openWeak() {
+        weak = log.weakSpots
+        toast = nil
+        go(.weak)
+    }
+
+    private var weakPage: some View {
+        VStack(spacing: 0) {
+            TraitChart(selected: weak, sky: TraitChart.Sky(weak: weak), joined: false) { name in
+                if weak.contains(name) { weak.remove(name) } else if weak.count < 4 { weak.insert(name) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).deckScene()
+            PillarCard(name: weak.isEmpty ? "Which ones need work?"
+                            : NativeLog.soulTraits.filter(weak.contains).map(TraitChart.short).joined(separator: ", "),
+                       time: "", label: weak.isEmpty ? "Pick up to 4" : "\(weak.count) of 4", color: Journal.pillar("body"), lines: 2) {
+                JournalRound(label: "Save weak spots", icon: .symbol("checkmark"), size: 72, fill: Journal.soul, action: saveWeak)
+                    .opacity(weak == log.weakSpots ? 0.3 : 1).disabled(weak == log.weakSpots)
+            }
+            .deckItem(0)
+        }
+        .padding(.bottom, 14)
+    }
+
+    private func saveWeak() {
+        let before = log.root["weakTraits"]
+        guard log.update({ $0["weakTraits"] = weak.sorted() }) else { return }
+        skips = 0
+        completions += 1
+        say("Weak spots saved") { log.update { $0["weakTraits"] = before } }
+        go(.chart)
+    }
+
     private func saveTriangle() {
         let before = log.dayMap[today]?["triangle"], day = today
         guard log.updateDay(day, { $0["triangle"] = traits.sorted() }) else { return }
@@ -202,13 +243,16 @@ struct TraitChart: View {
     struct Sky {
         /// How far out the week's shape goes toward each star, 0 to 1. Empty when there's nothing yet.
         var reach: [Double] = []
-        var weakest: String?
+        /// Traits that need work, in orange.
+        var weak: Set<String> = []
         /// Today's saved triangle, traced in white.
         var closed: Set<String> = []
     }
 
     let selected: Set<String>
     var sky: Sky?
+    /// Lines between the chosen traits.
+    var joined = true
     let choose: (String) -> Void
 
     private static let corners = ["King", "Warrior", "Magician", "Lover"]
@@ -249,7 +293,7 @@ struct TraitChart: View {
                 }
                 triangle(sky.closed, stars, center, line: .white, width: 2, fill: 0)
             }
-            triangle(selected, stars, center, line: sky == nil ? Journal.ink : Journal.soul, width: 2.5, fill: sky == nil ? 0.14 : 0.2)
+            triangle(joined ? selected : [], stars, center, line: sky == nil ? Journal.ink : Journal.soul, width: 2.5, fill: sky == nil ? 0.14 : 0.2)
             ForEach(names.indices, id: \.self) { i in star(i).position(Self.spot(i, stars, around: center)) }
         }
         .animation(.smooth(duration: 0.18), value: selected)
@@ -267,7 +311,7 @@ struct TraitChart: View {
 
     private func star(_ i: Int) -> some View {
         let name = names[i], on = selected.contains(name), above = i < 3 || i > 8
-        let weak = sky?.weakest == name, strong = sky.map { $0.reach.indices.contains(i) && $0.reach[i] >= 0.8 } ?? false
+        let weak = sky?.weak.contains(name) == true, strong = sky.map { $0.reach.indices.contains(i) && $0.reach[i] >= 0.8 } ?? false
         let orange = Journal.pillar("body")
         let dot = sky == nil ? Journal.ink : weak ? orange : on || strong ? Journal.soul : Journal.bone
         let word = sky == nil ? Journal.ink : weak ? orange : on ? Journal.soul : Journal.text
@@ -285,7 +329,7 @@ struct TraitChart: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(name + (weak ? ", needs the most work" : "")).accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityLabel(name + (weak ? ", needs work" : "")).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

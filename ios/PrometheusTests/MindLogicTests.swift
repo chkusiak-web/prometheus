@@ -45,6 +45,22 @@ final class SoulLogicTests: XCTestCase {
         XCTAssertEqual((0...3).map { SoulLogic.pick(planned: planned, ideas: ideas, anyDone: false, skips: $0)?.name }, ["Plan", "A", "B", "Plan"])
     }
 
+    func testTrainsYourWeakSpotsAndTheLeastLivedFirst() {
+        let traits = ["Order", "Courage", "Learning", "Presence"]
+        let order = { (weak: Set<String>, lived: [String: Int], trained: [String: Int], day: Int) in
+            SoulLogic.training(traits, weak: weak, lived: lived, trained: trained, day: day)
+        }
+        // Order was never lived, but it isn't a weak spot.
+        XCTAssertEqual(order(["Courage", "Presence"], ["Courage": 3, "Presence": 1], [:], 0), ["Presence", "Courage"])
+        XCTAssertEqual(order(["Courage", "Presence"], ["Courage": 1, "Presence": 1], ["Courage": 1], 0), ["Presence", "Courage"])
+        // Even ones take turns by day.
+        XCTAssertEqual(order(["Courage", "Presence"], [:], [:], 0).first, "Courage")
+        XCTAssertEqual(order(["Courage", "Presence"], [:], [:], 2).first, "Presence")
+        // Nothing picked: the one least in your triangles.
+        XCTAssertEqual(order([], ["Order": 2, "Courage": 1, "Presence": 4], [:], 0).first, "Learning")
+        XCTAssertEqual(SoulLogic.deal([["a", "b", "c"], ["x"], ["p", "q"]]), ["a", "x", "p", "b", "q", "c"])
+    }
+
     func testRestsOnceDoneUntilAskedForAnother() {
         XCTAssertNil(SoulLogic.pick(planned: [], ideas: [quest("A")], anyDone: true, skips: 0))
         XCTAssertEqual(SoulLogic.pick(planned: [], ideas: [quest("A")], anyDone: true, skips: 1)?.name, "A")

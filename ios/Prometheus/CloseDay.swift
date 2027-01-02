@@ -61,7 +61,7 @@ struct CloseDay: View {
             VStack(alignment: .leading, spacing: 14) {
                 JournalTitle(text: "Did you live fully today?").accessibilityAddTraits(.isHeader)
                 TextField("Reflection", text: $reflection,
-                          prompt: Text("Where did \((log.weakestTrait(today) ?? "courage").lowercased()) show up?").foregroundStyle(Journal.ink.opacity(0.45)),
+                          prompt: Text("Where did \((log.trainingTraits(today).first ?? "courage").lowercased()) show up?").foregroundStyle(Journal.ink.opacity(0.45)),
                           axis: .vertical)
                     .font(.journal15()).lineSpacing(4).focused($writing)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

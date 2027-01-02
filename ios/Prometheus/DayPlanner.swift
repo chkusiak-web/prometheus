@@ -519,15 +519,13 @@ struct QuestPicker: View {
         ]
     }
 
-    /// The quest already picked for the day, then the longest-not-done quest of each of the weakest traits.
+    /// The quest already picked for the day, then the longest-not-done quests of the traits that need work.
     private var suggestions: [(name: String, trait: String)] {
         var out = DayPlan.blocks(log.root, day).filter(DayPlan.isQuest).prefix(1).map {
             (name: $0["name"] as? String ?? "", trait: $0["trait"] as? String ?? Self.ownTrait)
         }
-        var used = Set<String>()
-        while out.count < 3, let trait = log.weakestTrait(excluding: used) {
-            used.insert(trait)
-            if let quest = log.questRotation(trait).first?.text, !out.contains(where: { $0.name == quest }) { out.append((quest, trait)) }
+        for quest in log.questIdeas() where out.count < 3 && !out.contains(where: { $0.name == quest.name }) {
+            out.append((quest.name, quest.trait ?? Self.ownTrait))
         }
         return out
     }
