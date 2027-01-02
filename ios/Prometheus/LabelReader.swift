@@ -1,5 +1,4 @@
 import SwiftUI
-import PhotosUI
 import Vision
 import VisionKit
 
@@ -40,52 +39,8 @@ private extension UIImage.Orientation {
     }
 }
 
-/// The ways to fill Create food from a picture: scan a label with the camera, or pick a screenshot or photo.
-struct NutritionImageSources: View {
-    /// Called with what was read, or with nothing found.
-    let onRead: (NutritionFacts) -> Void
-    @State private var scanning = false
-    @State private var picked: PhotosPickerItem?
-    @State private var reading = false
-
-    private var cameraReady: Bool { DataScannerViewController.isSupported && DataScannerViewController.isAvailable }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                if cameraReady {
-                    Button { scanning = true } label: { Label("Scan label", systemImage: "camera.viewfinder") }
-                }
-                PhotosPicker(selection: $picked, matching: .any(of: [.screenshots, .images]), photoLibrary: .shared()) {
-                    Label("From screenshot or photo", systemImage: "photo.on.rectangle")
-                }
-            }
-            .buttonStyle(PrometheusPill(fill: Palette.charcoal, ink: .white)).font(.prometheusSmallBold)
-            if reading { ProgressView("Reading nutrition…").font(.prometheusCaption) }
-        }
-        .onChange(of: picked) { _, item in
-            guard let item else { return }
-            reading = true
-            Task {
-                defer { reading = false; picked = nil }
-                guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
-                    onRead(NutritionFacts()); return
-                }
-                onRead(await LabelReader.read(image))
-            }
-        }
-        .fullScreenCover(isPresented: $scanning) {
-            LabelCameraSheet { image in
-                scanning = false
-                reading = true
-                Task { onRead(await LabelReader.read(image)); reading = false }
-            }
-        }
-    }
-}
-
 /// Live camera (VisionKit) with a shutter: frame the Nutrition Facts panel and capture it.
-private struct LabelCameraSheet: View {
+struct LabelCameraSheet: View {
     @Environment(\.dismiss) private var dismiss
     let onCapture: (UIImage) -> Void
     @State private var scanner: DataScannerViewController?

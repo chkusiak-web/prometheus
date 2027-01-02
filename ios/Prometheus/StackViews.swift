@@ -20,6 +20,20 @@ extension NativeLog {
         return false
     }
 
+    /// Saves a task for later, or takes it back off. Returns the message to show, with its undo.
+    func toggleSaved(_ label: String, pillar: String, source: TaskStack.Source, minutes: Int) -> JournalToast? {
+        let before = root[TaskStack.key]
+        let waiting = stack.first { TaskStack.Source($0["source"]) == source && TaskStack.label($0) == label }.flatMap(TaskStack.id)
+        guard update({ root in
+            var stack = TaskStack.items(root)
+            if let waiting { TaskStack.remove(&stack, id: waiting) } else {
+                TaskStack.add(&stack, label: label, pillar: pillar, source: source, minutes: minutes)
+            }
+            root[TaskStack.key] = stack
+        }) else { return nil }
+        return JournalToast(text: waiting == nil ? "Saved for later" : "Taken off") { self.update { $0[TaskStack.key] = before } }
+    }
+
     /// Whether this task, from this source, is waiting in the stack.
     func isStacked(_ label: String, source: TaskStack.Source) -> Bool {
         stack.contains { TaskStack.Source($0["source"]) == source && TaskStack.label($0) == label }
@@ -137,32 +151,7 @@ struct StackListRow: View {
     }
 }
 
-// MARK: Tray pills
-
-/// One task pill in a planner's tray. Tap places it in the next free slot; touch and hold, then drag
-/// it onto the timeline. `outlined` is a task carried over from today.
-struct TrayPill: View {
-    let label: String
-    let minutes: Int
-    let pillar: String?
-    var outlined = false
-    var lifted = false
-
-    var body: some View {
-        let color = Palette.task(pillar)
-        HStack(spacing: 6) {
-            Text(label).font(.paper13()).lineLimit(1).minimumScaleFactor(0.85)
-            Text(TodayFormat.length(minutes)).font(.paper13(500)).opacity(0.8).lineLimit(1).layoutPriority(1)
-        }
-        .padding(.horizontal, 13).frame(minHeight: 34)
-        .foregroundStyle(outlined ? .white : Palette.taskInk(pillar))
-        .background(outlined ? (lifted ? Palette.ink : .clear) : color, in: Capsule())
-        .overlay { if outlined { Capsule().strokeBorder(pillar == "todo" ? Color(hex: "#8B857C") : color, lineWidth: 1.5) } }
-        .rotationEffect(.degrees(lifted ? -3 : 0)).scaleEffect(lifted ? 1.06 : 1)
-        .shadow(color: .black.opacity(lifted ? 0.6 : 0), radius: 12, y: 10)
-        .contentShape(Capsule())
-    }
-}
+// MARK: Hold to drag
 
 /// Touch and hold (0.35 s), then drag. Reports the drag's translation and its location in global
 /// coordinates; both are nil at the end when the hold was cancelled. A swipe that starts on the view
@@ -225,101 +214,6 @@ private struct HoldRecognizer: UIGestureRecognizerRepresentable {
             ended(nil, nil)
         default:
             break
-        }
-    }
-}
-
-// MARK: The task sheet
-
-/// Write your own task: a name and a pillar are enough to add it. Area and length come up with the
-/// pillar; area is optional and length starts at 30 minutes. Every task goes to the stack; a time comes later.
-struct TaskSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let log: NativeLog
-    /// Set to write tomorrow's soul quest instead: no pillar choice, and the task is handed back here.
-    var quest: ((_ name: String, _ trait: String, _ minutes: Int) -> Void)? = nil
-    @State private var name = ""
-    @State private var pillar: String?
-    @State private var sub: String?
-    @State private var minutes: Int? = TaskDraft.defaultMinutes
-
-    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var kind: String? { quest == nil ? pillar : "soul" }
-    /// What comes up once a pillar is picked. A to-do has none and goes straight to length.
-    private var subcategories: [String] {
-        switch kind {
-        case "mind": (HabitCatalog.current?.cats ?? []).flatMap { $0.areas.map(\.n) }
-        case "soul": NativeLog.soulTraits
-        case "body": TaskStack.bodyTypes
-        default: []
-        }
-    }
-
-    var body: some View {
-        PSheetShell {
-            PHeadlineField(text: $name)
-        } content: {
-            if quest == nil { PPillarTiles(pillar: $pillar) }
-            if let kind, !subcategories.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    PSectionLabel(text: kind == "mind" ? "Area" : kind == "soul" ? "Trait" : "Type")
-                    PFlow(spacing: 6) {
-                        ForEach(subcategories, id: \.self) { item in chip(item, pillar: kind) }
-                    }
-                }
-                .transition(.opacity)
-            }
-            if kind != nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    PSectionLabel(text: "Length")
-                    PTimeBoxes(length: $minutes)
-                }
-                .transition(.opacity)
-            }
-        } footer: {
-            if kind != nil {
-                PPrimaryButton(title: quest == nil ? "Add to stack" : "Set quest", enabled: TaskDraft.ready(name: name, pillar: kind), action: save)
-                    .transition(.opacity)
-            }
-        }
-        .environment(\.colorScheme, .light)
-        .ignoresSafeArea(.keyboard)
-        .animation(.smooth(duration: 0.2), value: kind)
-        .onChange(of: pillar) { _, _ in
-            sub = nil
-            hideKeyboard()
-        }
-        .onChange(of: sub) { _, now in if now != nil { hideKeyboard() } }
-        .sensoryFeedback(.selection, trigger: sub)
-    }
-
-    /// The next choices come up where the keyboard is.
-    private func hideKeyboard() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-    }
-
-    private func chip(_ item: String, pillar: String) -> some View {
-        let on = sub == item
-        // Optional: tap again to clear.
-        return Button { sub = on ? nil : item } label: {
-            Text(item).font(.paper13()).lineLimit(1)
-                .padding(.horizontal, 11).frame(minHeight: 34)
-                .foregroundStyle(on ? Palette.taskInk(pillar) : Palette.ink)
-                .background(on ? Palette.task(pillar) : .clear, in: Capsule())
-                .overlay { if !on { Capsule().strokeBorder(Palette.stone, lineWidth: 1.5) } }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private func save() {
-        guard TaskDraft.ready(name: name, pillar: kind), let kind else { return }
-        let minutes = minutes ?? TaskDraft.defaultMinutes
-        if let quest {
-            quest(trimmed, sub ?? "Courage", minutes)
-            dismiss()
-        } else if log.addToStack(trimmed, pillar: kind, source: .own(pillar: kind, sub: sub), minutes: minutes) {
-            dismiss()
         }
     }
 }

@@ -1,253 +1,135 @@
 import SwiftUI
 
+/// Hero: a flame that grows with the week, the next thing to do, and the year's goal for Mind, Body and Soul.
+/// Tap a pillar for what would move its goal; the plus puts one in your tasks.
 struct NativeHeroView: View {
     let log: NativeLog
+
+    private enum Screen: Equatable { case main, pillar, year }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var questName = ""
-    @State private var reward = ""
-    @State private var goalTarget: GoalTarget?
-    @State private var panel: Panel?
+    @State private var screen = Screen.main
+    @State private var toast: JournalToast?
+    @State private var settings = false
+    /// The pillar on top.
+    @State private var pillar = "mind"
+    /// The month on top of the year's deck, and the one being changed.
+    @State private var month = String(BodyDate.today.prefix(7))
+    @State private var changing: String?
+    @State private var workout: WorkoutIntent?
+    @State private var completions = 0
+    @State private var picks = 0
 
-    private struct GoalTarget: Identifiable {
-        let id = UUID()
-        let index: Int?
-    }
+    private static let pillars = ["mind", "body", "soul"]
 
-    private enum Panel: String, Identifiable {
-        case mind = "Mind", body = "Body", soul = "Soul", quest = "Weekly Hero Quest", goals = "Goals", settings = "Settings"
-        var id: Self { self }
-    }
-
-    private var dates: [String] { BodyDate.week(BodyDate.today) }
-    private var monday: String { dates[0] }
-    private var quests: [String: [String: Any]] { log.root["hero"] as? [String: [String: Any]] ?? [:] }
-    /// This week's Hero Quest; a new week gets a fresh one, rotating through the list (as on the web).
-    private var quest: [String: Any] {
-        if let saved = quests[monday] { return saved }
-        let n = quests.count
-        return ["name": TodayFormat.heroQuests[n % TodayFormat.heroQuests.count],
-                "spoil": TodayFormat.heroSpoils[n % TodayFormat.heroSpoils.count],
-                "done": Array(repeating: false, count: 7), "swaps": 0]
-    }
-    /// The week counts as started once its quest is saved. Then 1 free swap, no more.
-    private var questStarted: Bool { quests[monday] != nil }
-    private var canSwap: Bool { !questStarted || (quest["swaps"] as? Int ?? 0) < 1 }
-
-    private func pickQuest(_ name: String) {
-        let current = quest["name"] as? String ?? ""
-        let started = questStarted
-        updateQuest { q in
-            if started && name != current { q["swaps"] = (q["swaps"] as? Int ?? 0) + 1 }
-            q["name"] = name
-        }
-        questName = name
-    }
-    private var goals: [[String: Any]] { log.root["goals"] as? [[String: Any]] ?? [] }
+    private var today: String { BodyDate.today }
+    private var dates: [String] { BodyDate.week(today) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.block) {
-            HStack {
-                Text("HERO").font(.prometheusTitle).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Goals") { panel = .goals }
-                    .buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
-                Button("Settings", systemImage: "gearshape") { panel = .settings }
-                    .labelStyle(.iconOnly).buttonStyle(PrometheusPill(fill: Palette.paper, ink: Palette.ink))
-            }
-            dashboard
-        }
-        .popupSheet(item: $panel) { selected in
-            Group {
-                switch selected {
-                case .quest: questEditor
-                case .goals: goalsPanel
-                case .settings:
-                    PSheet(kicker: "Hero", title: "Settings") {
-                        RemindersSettings(log: log)
-                        HealthSettings(log: log)
-                        FoodSettings()
-                        StakesSettings(log: log)
-                        BackupView(onImport: log.reload)
-                    }
-                case .mind, .body, .soul: detail(selected)
+        VStack(spacing: 18) {
+            JournalHeader(title, toast: $toast) {
+                if screen == .main {
+                    JournalRound(label: "Settings", icon: .symbol("slider.horizontal.3")) { settings = true }
+                } else {
+                    JournalRound(label: "Close", icon: .symbol("plus"), turned: true) { go(screen == .year ? .pillar : .main) }
                 }
             }
-            .popupSheet(item: $goalTarget) { target in
-                GoalEditor(log: log, goal: target.index) { goalTarget = nil }
+            ZStack {
+                switch screen {
+                case .main: main.transition(.deckScreen)
+                case .pillar: pillarPage.transition(.deckScreen).zIndex(1)
+                case .year: yearPage.transition(.deckScreen).zIndex(2)
+                }
             }
+            .frame(maxHeight: .infinity)
+        }
+        .padding(.horizontal, Journal.margin).padding(.top, 5)
+        .frame(maxWidth: 520).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Journal.ink.ignoresSafeArea())
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .deckCover(isPresented: $settings) { SettingsPage(log: log) }
+        .deckCover(item: $changing) { WeightGoal(log: log, month: $0) }
+        .deckCover(item: $workout) { intent in
+            NativeWorkoutView(log: log, intent: intent, startsNow: true) { message in
+                workout = nil
+                toast = message
+            }
+        }
+        .sensoryFeedback(.success, trigger: completions)
+        .sensoryFeedback(.selection, trigger: picks)
+        #if DEBUG
+        // Simulator checks: launch with -hero and one of these to land there.
+        .task {
+            switch UserDefaults.standard.string(forKey: "hero") {
+            case "mind": openPillar("mind")
+            case "body": openPillar("body")
+            case "soul": openPillar("soul")
+            case "year": openYear()
+            case "february": openYear(); show("2027-02")
+            case "change": openYear(); changing = month
+            default: break
+            }
+        }
+        #endif
+    }
+
+    private var title: String {
+        switch screen {
+        case .main: "Hero"
+        case .pillar: Journal.pillarName(pillar)
+        case .year: String(today.prefix(4))
         }
     }
 
-    private var questEditor: some View {
-        let saved = quest["done"] as? [Bool] ?? []
-        let hasQuest = !(quest["name"] as? String ?? "").isEmpty
-        return PSheet(kicker: "This week", title: "Hero quest") {
-            Text("One hard thing, every day this week. Win all seven to earn the spoil.")
-                .font(.prometheusSmall).foregroundStyle(Palette.muted)
-            Text((quest["name"] as? String ?? "").uppercased()).font(.prometheusHeading)
-            PSectionLabel(text: "Spoil")
-            PFlow(spacing: 6) {
-                ForEach(Array(Set([quest["spoil"] as? String ?? ""] + TodayFormat.heroSpoils)).filter { !$0.isEmpty }.sorted(), id: \.self) { spoil in
-                    PPill(title: spoil, on: (quest["spoil"] as? String) == spoil, color: Palette.ember) {
-                        updateQuest { $0["spoil"] = spoil }
-                        reward = spoil
-                    }
-                }
+    private func go(_ next: Screen) {
+        Deck.screen(forward: next != .main && !(screen == .year && next == .pillar))
+        withAnimation(.deck) { screen = next }
+    }
+
+    private func openPillar(_ name: String) {
+        toast = nil
+        pillar = name
+        go(.pillar)
+    }
+
+    private func say(_ text: String, undo: @escaping () -> Void) {
+        withAnimation(.deck) { toast = JournalToast(text: text, undo: undo) }
+    }
+
+    // MARK: The flame
+
+    private var main: some View {
+        let shares = [mindScore, bodyScore, log.soulScore(dates)].map { min(1, max(0, $0)) }
+        let done = GoalPlan.done(log.root)
+        return VStack(spacing: 0) {
+            flame(shares.reduce(0, +) / 3).padding(.bottom, 10).deckScene()
+            JournalStack(strips: Self.pillars.map { name in strip(name, done) { openPillar(name) } }) {
+                TimelineView(.everyMinute) { _ in ZStack { nextCard(next(done)) } }
             }
-            PSectionLabel(text: canSwap ? (questStarted ? "1 free swap left" : "Pick this week") : "Swap used this week")
-            if canSwap {
-                ForEach(TodayFormat.heroQuests.filter { $0 != quest["name"] as? String }, id: \.self) { option in
-                    PRow(title: option, divided: true, titleFont: .prometheusBodyBold) {
-                        PRoundAction(label: "Pick \(option)", systemImage: "chevron.right") { pickQuest(option) }
-                    }
-                }
-                PField(label: "Your own", text: $questName, prompt: "Type your own quest")
-            }
-            PSectionLabel(text: "Days", trailing: "\(saved.prefix(7).filter { $0 }.count) of 7")
-            HStack(spacing: 5) {
-                ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { index, letter in
-                    let done = saved.indices.contains(index) && saved[index]
-                    Button {
-                        updateQuest { entry in
-                            var states = Array((entry["done"] as? [Bool] ?? []).prefix(7))
-                            while states.count < 7 { states.append(false) }
-                            states[index].toggle()
-                            entry["done"] = states
-                        }
-                    } label: {
-                        Text(letter).font(.prometheusLabel)
-                            .foregroundStyle(done ? .white : Palette.ink)
-                            .frame(maxWidth: .infinity).frame(height: 44)
-                            .background(done ? Palette.ember : Palette.bone, in: RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.plain).accessibilityAddTraits(done ? .isSelected : [])
-                        .disabled(!hasQuest || dates[index] > BodyDate.today)
-                        .opacity(dates[index] > BodyDate.today ? 0.45 : 1)
-                }
-            }
-        } footer: {
-            PPrimaryButton(title: "Done") {
-                let own = questName.trimmingCharacters(in: .whitespaces)
-                if canSwap, !own.isEmpty, own != quest["name"] as? String { pickQuest(own) }
-                else if !questStarted { updateQuest { _ in } }
-                panel = nil
-            }
-        }
-        .onAppear {
-            questName = ""
-            reward = quest["spoil"] as? String ?? ""
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var goalsPanel: some View {
-        PSheet(kicker: "Hero", title: "Goals") {
-            VStack(spacing: 0) {
-                ForEach(Array(goals.enumerated()), id: \.offset) { _, item in
-                    let name = item["name"] as? String ?? "Goal"
-                    let frequency = item["freq"] as? Int ?? 1
-                    StackListRow(title: name,
-                                 meta: TodayFormat.length(item["len"] as? Int ?? 30) + " · "
-                                     + (frequency >= 7 ? "Daily" : frequency == 1 ? "Weekly" : "\(frequency)× a week"),
-                                 dot: Palette.task(item["pillar"] as? String ?? "body"), height: 60,
-                                 added: log.isStacked(name, source: .goal(id: item["id"] as? String ?? "")),
-                                 tap: { edit(item) }) { stackGoal(item) }
-                        .accessibilityHint("Opens the goal")
-                }
-                Button { edit(nil) } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "plus").font(.system(size: 15, weight: .bold)).frame(width: 40, height: 40)
-                            .overlay(Circle().strokeBorder(Color(hex: "#B3ADA4"), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
-                        Text("New goal").font(.paper15())
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(Palette.muted).frame(minHeight: 60).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            }
-        }
-        .stackToast()
-    }
-
-    private func scores(for dates: [String]) -> (mind: Double, body: Double, soul: Double, hero: Double) {
-        let blocks = dates.flatMap { log.blocks($0) }.filter { $0["done"] as? Bool == true }
+    private var mindScore: Double {
+        let blocks = dates.flatMap { log.blocks($0) }.filter(DayPlan.isDone)
         let areas = HabitCatalog.current?.cats.flatMap(\.areas) ?? []
-        let mind = areas.reduce(0.0) { sum, area in
-            let count = blocks.filter { $0["area"] as? String == area.n }.count
-            return sum + min(1, Double(count) / Double(area.goal))
+        return areas.reduce(0.0) { sum, area in
+            sum + min(1, Double(blocks.filter { $0["area"] as? String == area.n }.count) / Double(max(1, area.goal)))
         } / Double(max(1, areas.count))
-        let soul = log.soulScore(dates)
-        let lifts = min(1, Double(log.liftDays(in: dates)) / Double(log.liftingTarget))
+    }
+
+    private var bodyScore: Double {
+        let lifts = min(1, Double(log.liftDays(in: dates)) / Double(max(1, log.liftingTarget)))
         let weights = log.root["weights"] as? [String: Double] ?? [:]
         let logged = dates.filter { weights[$0] != nil }.count + dates.filter { !(log.food[$0] ?? []).isEmpty }.count
-        let body = 0.7 * lifts + 0.3 * min(1, Double(logged) / 12)
-        let hero = Double((quests[dates[0]]?["done"] as? [Bool] ?? []).prefix(7).filter { $0 }.count) / 7
-        return (mind, body, soul, hero)
+        return 0.7 * lifts + 0.3 * min(1, Double(logged) / 12)
     }
 
-    private var dashboard: some View {
-        let scores = scores(for: dates)
-        let prior = self.scores(for: dates.map { BodyDate.add($0, days: -7) })
-        let overall = (scores.mind + scores.body + scores.soul + scores.hero) / 4
-        let before = (prior.mind + prior.body + prior.soul + prior.hero) / 4
-        let delta = Int(((overall - before) * 100).rounded())
-        return VStack(alignment: .leading, spacing: Spacing.block) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.block), GridItem(.flexible())], spacing: Spacing.block) {
-                scoreTile("Mind", fraction: scores.mind, color: Palette.pillar("mind"), panel: .mind)
-                scoreTile("Body", fraction: scores.body, color: Palette.ember, panel: .body)
-                scoreTile("Soul", fraction: scores.soul, color: Palette.pillar("soul"), panel: .soul)
-                scoreTile("Hero", fraction: scores.hero, color: Color(hex: "#13A06F"), panel: .quest)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .top, spacing: 10) {
-                    Text("\(Int((overall * 100).rounded()))")
-                        .font(.prometheusStat(52)).monospacedDigit()
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("OVERALL").font(.prometheusLabel).tracking(0.9).foregroundStyle(Palette.stone)
-                        Text("\(delta >= 0 ? "+" : "")\(delta)% VS LAST WEEK")
-                            .font(.prometheusLabel).tracking(0.6).foregroundStyle(delta < 0 ? Palette.ember : Color(red: 0.35, green: 0.82, blue: 0.62))
-                    }.padding(.top, 5)
-                    Spacer()
-                }
-                flame(overall).padding(.vertical, Spacing.text)
-            }
-            .bleedCard()
-            .foregroundStyle(.white)
-        }
-    }
-
-    private func scoreTile(_ name: String, fraction: Double, color: Color, panel: Panel) -> some View {
-        let value = min(1, max(0, fraction))
-        let badge = panel == .quest ? "\(Int((fraction * 7).rounded()))/7" : value.formatted(.percent.precision(.fractionLength(0)))
-        return Button { self.panel = panel } label: {
-            ZStack(alignment: .bottomLeading) {
-                Palette.ink
-                GeometryReader { geometry in
-                    color.frame(height: geometry.size.height * value)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                }
-                // Black once a light fill (Soul's amber) reaches the name; white on the dark tile.
-                Text(name.uppercased()).font(.prometheusHeading)
-                    .foregroundStyle(value >= 0.3 ? Palette.text(on: color) : .white).padding(12)
-                    .shadow(color: .black.opacity(value < 0.35 ? 0 : 0.12), radius: 1, y: 1)
-            }
-            .overlay(alignment: .topTrailing) {
-                Text(badge).font(.prometheusLabel).monospacedDigit()
-                    .foregroundStyle(Palette.ink)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(.white, in: Capsule())
-                    .padding(9)
-            }
-            .frame(height: 104)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .animation(.easeOut(duration: 0.5), value: value)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(name), \(badge)")
-    }
-
-    /// Fills the space left in the Overall card (it stops above the tab bar); a fuller week, a taller flame.
+    /// A fuller week, a taller flame.
     private func flame(_ overall: Double) -> some View {
         GeometryReader { space in
-            let height = min(space.size.height, 420) * (0.75 + 0.25 * min(1, max(0, overall)))
-            let width = height * 432 / 528
+            let room = min(space.size.height, space.size.width * 528 / 432)
+            let height = room * (0.75 + 0.25 * overall), width = height * 432 / 528
             TimelineView(.animation(minimumInterval: 0.1, paused: reduceMotion)) { tick in
                 let index = reduceMotion ? 0 : Int(tick.date.timeIntervalSince1970 * 10) % 9
                 Image("Flame").resizable().frame(width: width * 9, height: height)
@@ -260,128 +142,370 @@ struct NativeHeroView: View {
         .accessibilityHidden(true)
     }
 
-    private func detail(_ selected: Panel) -> some View {
-        let current = scores(for: dates)
-        let prior = scores(for: dates.map { BodyDate.add($0, days: -7) })
-        let value = selected == .mind ? current.mind : selected == .body ? current.body : current.soul
-        let before = selected == .mind ? prior.mind : selected == .body ? prior.body : prior.soul
-        let delta = Int(((value - before) * 100).rounded())
-        return PSheet(kicker: "This week", title: selected.rawValue) {
-            PStat(value: value.formatted(.percent.precision(.fractionLength(0))), label: selected.rawValue + " score",
-                  delta: "\(delta >= 0 ? "↑" : "↓")\(abs(delta))% vs last week",
-                  deltaColor: delta >= 0 ? Color(hex: "#13A06F") : Palette.ember, size: 56)
-            VStack(spacing: 2) {
-                switch selected {
-                case .mind:
-                    let blocks = dates.flatMap { log.blocks($0) }
-                    ForEach(HabitCatalog.current?.cats.flatMap(\.areas) ?? [], id: \.n) { area in
-                        let done = blocks.filter { $0["area"] as? String == area.n && $0["done"] as? Bool == true }.count
-                        PValueRow(label: area.n, value: "\(done)/\(area.goal)")
+    private func strip(_ name: String, _ done: [String: [String]], action: @escaping () -> Void) -> JournalStrip {
+        JournalStrip(id: "pillar " + name, name: Journal.pillarName(name), value: standing(name, done), hint: "Shows what moves this goal",
+                     fill: Journal.pillar(name), action: action)
+    }
+
+    /// Where a goal stands, in a few words.
+    private func standing(_ name: String, _ done: [String: [String]]) -> String {
+        switch name {
+        case "mind":
+            guard let plan = GoalPlan(log.root, pillar: name) else { return "" }
+            let left = plan.left(in: String(today.prefix(7)), done: done)
+            return left == 0 ? "All done" : "\(left) left"
+        case "body":
+            guard let next = log.yearGoals?.checkpoint(on: today) else { return "" }
+            guard let now = log.weekWeight() else { return "\(Self.pounds(next.pounds)) lb by \(YearGoals.short(next.date))" }
+            return now - next.pounds > 0.05 ? "\(Self.pounds(now - next.pounds)) lb to go" : "Reached"
+        default: return "\(traitsLived) of \(NativeLog.soulTraits.count)"
+        }
+    }
+
+    /// Traits that were in a triangle this month.
+    private var traitsLived: Int {
+        let month = today.prefix(7)
+        return Set(log.dayMap.filter { $0.key.hasPrefix(month) }.flatMap { Triangle.read($0.value).keys }).count
+    }
+
+    // MARK: The next thing to do
+
+    /// Today's next task. With nothing planned, the goal step that's due first.
+    private struct Next { let id: String; let name: String; let when: String; let what: String; var block: [String: Any]?; var step: GoalPlan.Step? }
+
+    private func next(_ done: [String: [String]]) -> Next? {
+        if let block = DayPlan.order(log.blocks(today), now: NativeLog.appMinutes).first, let id = PlanMath.id(block) {
+            return Next(id: id, name: block["name"] as? String ?? "Task", when: Journal.clock(PlanMath.start(block)),
+                        what: Journal.pillarName(block["pillar"] as? String), block: block)
+        }
+        return GoalPlan(log.root, pillar: "mind")?.open(done).first.map {
+            Next(id: $0.id, name: $0.name, when: "by " + YearGoals.short($0.by), what: $0.group, step: $0)
+        }
+    }
+
+    private func nextCard(_ next: Next?) -> some View {
+        JournalCard(fill: Journal.bone) {
+            VStack(alignment: .leading, spacing: 14) {
+                JournalTitle(text: next?.name ?? "Nothing left today", size: (next?.name.count ?? 0) > 27 ? 28 : 42, lines: 2)
+                HStack(alignment: .bottom, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(next?.when ?? "").font(.journal15(700))
+                        Text(next?.what ?? "").font(.journal15())
                     }
-                case .body:
-                    PValueRow(label: "Lifting days", value: "\(log.liftDays(in: dates))/\(log.liftingTarget)")
-                    PValueRow(label: "Food logs", value: dates.filter { !(log.food[$0] ?? []).isEmpty }.count.formatted())
-                case .soul:
-                    ForEach(HabitCatalog.current?.quests.keys.sorted() ?? [], id: \.self) { trait in
-                        let count = dates.flatMap { log.blocks($0) }.filter { $0["trait"] as? String == trait && $0["done"] as? Bool == true }.count
-                        PValueRow(label: trait, value: count.formatted())
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                    JournalCheck(label: next.map { "Mark done: " + $0.name } ?? "Nothing to do", enabled: next != nil) { if let next { finish(next) } }
+                }
+            }
+        }
+        .id(next?.id ?? "none").transition(.deckFront()).zIndex(Deck.level)
+    }
+
+    private func finish(_ next: Next) {
+        // A workout isn't ticked by hand: it opens to log sets, and finishing it ticks the task.
+        if let block = next.block, WorkoutBlocks.needsLogging(block, finished: log.workouts.compactMap { log.decode($0, as: NativeRun.self) }) {
+            workout = WorkoutBlocks.intent(for: block)
+            return
+        }
+        let before = DayPlan.Snapshot(log.root, days: [today])
+        Deck.turn(.fling(.right))
+        withAnimation(.deck) {
+            if let step = next.step {
+                log.update { root in
+                    var block: [String: Any] = ["id": UUID().uuidString, "name": step.name, "pillar": "mind", "len": step.minutes,
+                                                "done": true, "doneAt": NativeTraining.now, "goalId": step.id]
+                    block["area"] = step.area
+                    DayPlan.put(block, on: today, in: &root)
+                    root[TaskStack.key] = TaskStack.items(root).filter { TaskStack.Source($0["source"]).value != step.id }
+                }
+            } else {
+                log.updateBlocks(today) { entries in
+                    guard let i = entries.firstIndex(where: { PlanMath.id($0) == next.id }) else { return }
+                    entries[i]["done"] = true
+                    entries[i]["doneAt"] = NativeTraining.now
+                }
+            }
+        }
+        completions += 1
+        say("Done") {
+            Deck.turn(entry: .from(.right))
+            withAnimation(.deck) { _ = log.update { before.restore(&$0) } }
+        }
+    }
+
+    // MARK: A pillar's goal
+
+    private var pillarPage: some View {
+        let done = GoalPlan.done(log.root)
+        return JournalStack(strips: Self.pillars.filter { $0 != pillar }.map { name in
+            strip(name, done) {
+                toast = nil
+                Deck.shuffle()
+                withAnimation(.deckAround) { pillar = name }
+            }
+        }) {
+            pillarCard(pillar, done).id(pillar)
+                .transition(.deckFront(Deck.Face("pillar " + pillar, Journal.pillarName(pillar), standing(pillar, done), fill: Journal.pillar(pillar))))
+                .zIndex(Deck.level)
+        }
+    }
+
+    private func pillarCard(_ name: String, _ done: [String: [String]]) -> some View {
+        let plan = GoalPlan(log.root, pillar: name), number = bigNumber(name, plan, done)
+        let rows = options(name, plan, done)
+        let top = VStack(alignment: .leading, spacing: 10) {
+            JournalTitle(text: plan?.title ?? "No \(Journal.pillarName(name)) goal yet", lines: 2)
+            if let number {
+                HStack(alignment: .bottom, spacing: 8) {
+                    Text(number.value).font(Font(Archivo.uiFont(128, weight: 900, width: 62))).monospacedDigit().lineLimit(1).fixedSize()
+                        // Digits have no tails, so the line's empty top and bottom go.
+                        .padding(.vertical, -22)
+                    Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(number.what).font(.journal15(700))
+                        Text(number.when).font(.journal15())
                     }
-                default: EmptyView()
+                    .lineLimit(1).fixedSize()
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(Palette.bone, in: RoundedRectangle(cornerRadius: 14))
+        }
+        return JournalCard(fill: Journal.pillar(name), bottom: 0) {
+            VStack(spacing: 14) {
+                if name == "body", log.yearGoals != nil {
+                    Button(action: openYear) { top.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHint("Shows the year month by month")
+                } else { top }
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) { ForEach(rows) { row($0) } }.padding(.bottom, 10)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
         }
     }
 
-    private func updateQuest(_ change: (inout [String: Any]) -> Void) {
-        log.update { root in
-            var entries = quests
-            var next = quest
-            change(&next)
-            entries[monday] = next
-            root["hero"] = entries
+    private func bigNumber(_ name: String, _ plan: GoalPlan?, _ done: [String: [String]]) -> (value: String, what: String, when: String)? {
+        let month = "in " + YearGoals.name(String(today.prefix(7)))
+        switch name {
+        case "mind":
+            guard let plan else { return nil }
+            let left = plan.left(in: String(today.prefix(7)), done: done)
+            return ("\(left)", left == 1 ? "step left" : "steps left", month)
+        case "body":
+            guard let next = log.yearGoals?.checkpoint(on: today) else { return nil }
+            return (log.weekWeight().map { "\(Int($0.rounded()))" } ?? "–", Self.pounds(next.pounds) + " lb", "by " + YearGoals.short(next.date))
+        default: return ("\(traitsLived)/\(NativeLog.soulTraits.count)", "traits lived", month)
         }
     }
 
-    private func edit(_ goal: [String: Any]?) {
-        goalTarget = GoalTarget(index: goal.map { item in goals.firstIndex { ($0 as NSDictionary) == (item as NSDictionary) } ?? -1 })
+    /// Something to do for a goal.
+    private struct Option: Identifiable {
+        enum State { case open, added, done }
+        let id: String
+        /// What the row says, when that isn't the task itself.
+        var title: String?
+        let task: String
+        let detail: String
+        let minutes: Int
+        let source: TaskStack.Source
+        var area: String?
+        var state = State.open
     }
 
-    private func stackGoal(_ item: [String: Any]) {
-        guard let name = item["name"] as? String, let id = item["id"] as? String else { return }
-        log.addToStack(name, pillar: item["pillar"] as? String ?? "body", source: .goal(id: id),
-                       minutes: item["len"] as? Int ?? 30)
-    }
-}
-
-
-/// New or edited long-term goal. Owns its own fields so the nested sheet always shows the goal it opened with.
-private struct GoalEditor: View {
-    let log: NativeLog
-    let index: Int?
-    let done: () -> Void
-    @State private var name: String
-    @State private var pillar: String
-    @State private var frequency: Int
-    @State private var minutes: Int
-
-    init(log: NativeLog, goal index: Int?, done: @escaping () -> Void) {
-        self.log = log
-        self.done = done
-        let goals = log.root["goals"] as? [[String: Any]] ?? []
-        let item = index.flatMap { goals.indices.contains($0) ? goals[$0] : nil }
-        self.index = item == nil ? nil : index
-        _name = State(initialValue: item?["name"] as? String ?? "")
-        _pillar = State(initialValue: item?["pillar"] as? String ?? "body")
-        _frequency = State(initialValue: min(7, max(1, item?["freq"] as? Int ?? 3)))
-        _minutes = State(initialValue: min(180, max(5, item?["len"] as? Int ?? 30)))
+    private func options(_ name: String, _ plan: GoalPlan?, _ done: [String: [String]]) -> [Option] {
+        // In your tasks, or on today's or tomorrow's plan.
+        let planned = [0, 1].flatMap { log.blocks(BodyDate.add(today, days: $0)) }.filter { !DayPlan.isDone($0) }
+        func added(_ option: Option) -> Bool {
+            let goal = option.source.kind == "goal" ? option.source.value : nil
+            return log.stack.contains { goal == nil ? TaskStack.label($0) == option.task : TaskStack.Source($0["source"]).value == goal }
+                || planned.contains { goal == nil ? $0["name"] as? String == option.task : $0["goalId"] as? String == goal }
+        }
+        func finished(_ option: Option) -> Bool {
+            log.blocks(today).contains { DayPlan.isDone($0) && $0["name"] as? String == option.task }
+        }
+        let list: [Option]
+        switch name {
+        case "mind": list = plan.map { mindOptions($0, done) } ?? []
+        case "body": list = bodyOptions
+        default: list = soulOptions
+        }
+        return list.map { option in
+            var option = option
+            if option.state == .open { option.state = finished(option) ? .done : added(option) ? .added : .open }
+            return option
+        }
     }
 
-    private var goals: [[String: Any]] { log.root["goals"] as? [[String: Any]] ?? [] }
+    /// The next three steps, the habits, then the steps after that.
+    private func mindOptions(_ plan: GoalPlan, _ done: [String: [String]]) -> [Option] {
+        let steps = plan.open(done).map { step in
+            Option(id: step.id, task: step.name, detail: YearGoals.short(step.by), minutes: step.minutes, source: .goal(id: step.id), area: step.area)
+        }
+        let habits = plan.habits(on: today, done: done) { BodyDate.add($0, days: $1) }.map { habit -> Option in
+            let days = done[habit.id] ?? [], week = dates.filter(days.contains).count
+            let detail = habit.every.map { $0 % 7 == 0 && $0 < 28 ? ($0 == 7 ? "Weekly" : "Every \($0 / 7) weeks") : "Monthly" }
+                ?? (habit.times >= 7 ? (habit.note.isEmpty ? "Daily" : habit.note) : "\(week) of \(habit.times)")
+            return Option(id: habit.id, task: habit.name, detail: detail, minutes: habit.minutes, source: .goal(id: habit.id), area: habit.area,
+                          state: days.contains(today) || (habit.every == nil && week >= habit.times) ? .done : .open)
+        }
+        return steps.prefix(3) + habits + steps.dropFirst(3).prefix(12)
+    }
 
-    var body: some View {
-        PSheet(kicker: "Long-term goal", title: index == nil ? "New goal" : "Edit goal") {
-            PField(label: "Goal", text: $name, prompt: "Learn Chinese")
-            PSectionLabel(text: "Pillar")
-            HStack(spacing: 6) {
-                ForEach(["mind", "body", "soul"], id: \.self) { option in
-                    Button { pillar = option } label: {
-                        Text(option.capitalized).font(.prometheusSmallBold)
-                            .foregroundStyle(pillar == option ? Palette.taskInk(option) : Palette.ink)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(pillar == option ? Palette.pillar(option) : Palette.bone, in: RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain).accessibilityAddTraits(pillar == option ? .isSelected : [])
-                }
-            }
-            PStepper(label: "Times per week", value: $frequency, range: 1...7, unit: frequency == 7 ? "daily" : "×")
-            PStepper(label: "Each session", value: $minutes, range: 5...180, step: 5, unit: "min")
-            if let index {
-                Button("Remove goal", role: .destructive) {
-                    if log.update({ root in
-                        var entries = goals
-                        if entries.indices.contains(index) { entries.remove(at: index) }
-                        root["goals"] = entries
-                    }) { done() }
-                }
-                .font(.prometheusSmallBold).foregroundStyle(Palette.ember)
-                .frame(maxWidth: .infinity, minHeight: 44)
-            }
-        } footer: {
-            PPrimaryButton(title: "Save goal", enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty) {
-                let title = name.trimmingCharacters(in: .whitespaces)
-                guard !title.isEmpty else { return }
-                if log.update({ root in
-                    var entries = goals
-                    var record = index.flatMap { entries.indices.contains($0) ? entries[$0] : nil } ?? ["id": UUID().uuidString]
-                    record["name"] = title
-                    record["pillar"] = pillar
-                    record["len"] = minutes
-                    record["freq"] = frequency
-                    if let index, entries.indices.contains(index) { entries[index] = record } else { entries.append(record) }
-                    root["goals"] = entries
-                }) { done() }
+    private var bodyOptions: [Option] {
+        let steps = (log.root["steps"] as? [String: Double])?[today] ?? 0, weighed = (log.root["weights"] as? [String: Double])?[today] != nil
+        let slept = BodyLogic.sleepMinutes(log.dayMap[today]?["sleep"] as? [String: Int]) ?? 0
+        let lifts = log.liftDays(in: dates), custom = TaskStack.Source.custom
+        return [
+            Option(id: "weigh", task: "Weigh in", detail: "Daily", minutes: 5, source: custom, state: weighed ? .done : .open),
+            Option(id: "lift", task: "Lift", detail: "\(lifts) of \(log.liftingTarget)", minutes: 60, source: .own(pillar: "body", sub: "Strength"),
+                   state: lifts >= log.liftingTarget || log.liftDays(in: [today]) > 0 ? .done : .open),
+            Option(id: "walk", task: "Walk", detail: Int(log.stepGoal).formatted() + " steps", minutes: 45, source: custom, state: steps >= log.stepGoal ? .done : .open),
+            Option(id: "eat", task: "Log every meal", detail: log.foodTarget.formatted() + " cal", minutes: 15, source: custom, state: log.foodOnTarget(today) ? .done : .open),
+            Option(id: "sleep", task: "Bed on time", detail: Journal.length(Int(log.sleepGoal)), minutes: 15, source: custom,
+                   state: Double(slept) >= log.sleepGoal ? .done : .open)
+        ]
+    }
+
+    /// The triangle, then a quest for each trait that needs work.
+    private var soulOptions: [Option] {
+        let triangle = Option(id: "triangle", title: "Triangle", task: "Draw your triangle", detail: "Daily", minutes: 5, source: .custom,
+                              state: Triangle.read(log.dayMap[today]).isEmpty ? .open : .done)
+        let taken = log.stack + log.blocks(today) + log.blocks(BodyDate.add(today, days: 1))
+        return [triangle] + log.trainingTraits(today).prefix(4).compactMap { trait in
+            let quests = log.questRotation(trait)
+            // One that's already in your tasks keeps its row.
+            let mine = quests.first { quest in taken.contains { ($0["label"] ?? $0["name"]) as? String == quest.text } }
+            return (mine ?? quests.first).map { quest in
+                Option(id: trait, title: TraitChart.short(trait), task: quest.text, detail: quest.text,
+                       minutes: SoulLogic.minutes(quest.size), source: .soul(trait: trait))
             }
         }
+    }
+
+    private func row(_ option: Option) -> some View {
+        HStack(spacing: 12) {
+            Text(roomy: option.title ?? option.task).font(.journal28()).lineLimit(1).truncationMode(.tail)
+                .layoutPriority(option.title == nil ? 0 : 1)
+            Spacer(minLength: 0)
+            Text(option.detail).font(.journal15()).lineLimit(1).truncationMode(.tail).layoutPriority(option.title == nil ? 1 : 0)
+            Button { toggle(option) } label: {
+                let open = option.state == .open
+                Image(systemName: open ? "plus" : "checkmark").font(.system(size: 13, weight: .heavy))
+                    .foregroundStyle(open ? .white : Journal.ink).frame(width: 30, height: 30)
+                    .background(Journal.ink.opacity(open ? 1 : 0), in: Circle())
+                    .overlay(Circle().strokeBorder(Journal.ink, lineWidth: 2))
+                    .frame(width: 46, height: 46).contentShape(Rectangle())
+            }
+            .buttonStyle(JournalPress()).disabled(option.state == .done).padding(.horizontal, -8)
+            .accessibilityLabel((option.state == .open ? "Add to tasks: " : option.state == .added ? "In your tasks: " : "Done: ") + option.task)
+        }
+        .frame(height: 46).opacity(option.state == .done ? 0.45 : 1)
+        .overlay(alignment: .top) { Rectangle().fill(Journal.ink.opacity(0.22)).frame(height: 1) }
+    }
+
+    /// Into your tasks, or back out while it's still waiting there.
+    private func toggle(_ option: Option) {
+        let before = log.root[TaskStack.key], name = pillar
+        func same(_ item: [String: Any]) -> Bool {
+            option.source.kind == "goal" ? TaskStack.Source(item["source"]).value == option.source.value : TaskStack.label(item) == option.task
+        }
+        if option.state == .added, !log.stack.contains(where: same) { return say("Already on your plan") {} }
+        guard log.update({ root in
+            var stack = TaskStack.items(root)
+            if option.state == .added { stack.removeAll(where: same) } else {
+                TaskStack.add(&stack, label: option.task, pillar: name, source: option.source, minutes: option.minutes)
+                if let area = option.area, !stack.isEmpty { stack[stack.count - 1]["area"] = area }
+            }
+            root[TaskStack.key] = stack
+        }) else { return }
+        picks += 1
+        say(option.state == .added ? "Taken off" : "Added to tasks") { log.update { $0[TaskStack.key] = before } }
+    }
+
+    // MARK: The year
+
+    private static func pounds(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1))) }
+
+    private func openYear() {
+        toast = nil
+        pillar = "body"
+        month = String(today.prefix(7))
+        go(.year)
+    }
+
+    private func show(_ next: String) {
+        Deck.shuffle()
+        withAnimation(.deckAround) { month = next }
+    }
+
+    /// A deck of months: this one on top, the rest of the year under it, and the ones behind you last.
+    @ViewBuilder private var yearPage: some View {
+        if let goals = log.yearGoals {
+            let current = String(today.prefix(7))
+            let order = goals.months.filter { $0 >= current } + goals.months.filter { $0 < current }
+            GeometryReader { space in
+                ScrollViewReader { scroll in
+                    ScrollView(showsIndicators: false) {
+                        JournalStack(strips: order.filter { $0 != month }.map { item in
+                            JournalStrip(id: "month " + item, name: YearGoals.name(item), value: monthPounds(item, goals), hint: "Brings it to the front") {
+                                show(item)
+                                withAnimation(.deck) { scroll.scrollTo("top", anchor: .top) }
+                            }
+                        }) {
+                            monthCard(month, goals)
+                                .frame(height: max(416, space.size.height - 3 * JournalStrip.height - 14))
+                                .id(month)
+                                .transition(.deckFront(Deck.Face("month " + month, YearGoals.name(month), monthPounds(month, goals))))
+                                .zIndex(Deck.level)
+                        }
+                        .padding(.horizontal, Journal.margin).id("top")
+                    }
+                    .scrollBounceBehavior(.basedOnSize).padding(.horizontal, -Journal.margin)
+                }
+            }
+        }
+    }
+
+    private func monthPounds(_ month: String, _ goals: YearGoals) -> String {
+        goals.checkpoint(on: YearGoals.day(in: month, today: today)).map { Self.pounds($0.pounds) + " lb" } ?? ""
+    }
+
+    private func monthCard(_ month: String, _ goals: YearGoals) -> some View {
+        let day = YearGoals.day(in: month, today: today), next = goals.checkpoint(on: day)
+        let number = { (key: YearGoals.Key) in goals.value(key, on: day).map { Int($0).formatted() } ?? "–" }
+        let gap = today.hasPrefix(month) ? log.weekWeight().flatMap { now in next.map { now - $0.pounds } } : nil
+        let sleep = goals.value(.sleep, on: day).map { ($0 / 60).formatted(.number.precision(.fractionLength(0...2))) } ?? "–"
+        return Button { changing = month } label: {
+            JournalCard(fill: Journal.pillar("body"), bottom: 8) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top, spacing: 8) {
+                        JournalTitle(text: YearGoals.name(month), lines: 1)
+                        Text(gap.map { $0 > 0.05 ? "\(Self.pounds($0)) lb to go" : "Reached" } ?? next.map { "by " + YearGoals.short($0.date) } ?? "")
+                            .font(.journal15(700)).lineLimit(1).fixedSize().padding(.top, 2)
+                    }
+                    Spacer(minLength: 8)
+                    Text(next.map { Self.pounds($0.pounds) } ?? "–")
+                        .font(Font(Archivo.uiFont(128, weight: 900, width: 62))).monospacedDigit().lineLimit(1).fixedSize()
+                        // Digits have no tails, so the line's empty top and bottom go.
+                        .padding(.vertical, -22)
+                    Spacer(minLength: 8)
+                    line("Eat", "\(number(.kcal)) cal, \(number(.protein)) g protein")
+                    line("Train", "\(number(.lifts)) days a week")
+                    line("Move", "\(number(.steps)) steps")
+                    line("Recover", "\(sleep) hr, \(number(.nights)) nights")
+                    line("Track", "Scale and meals, daily")
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 24))
+        }
+        .buttonStyle(.plain).accessibilityHint("Changes these goals")
+    }
+
+    private func line(_ name: String, _ value: String) -> some View {
+        HStack(spacing: 12) {
+            Text(name).font(.journal28()).lineLimit(1)
+            Spacer(minLength: 0)
+            Text(value).font(.journal15()).lineLimit(1)
+        }
+        .frame(height: 45)
+        .overlay(alignment: .top) { Rectangle().fill(Journal.ink.opacity(0.22)).frame(height: 1) }
     }
 }

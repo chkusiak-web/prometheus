@@ -139,29 +139,37 @@ extension NativeLog {
     static let soulTraits = ["Order", "Purpose", "Blessing others", "Discipline", "Courage", "Decisive action",
                              "Learning", "Self-awareness", "Mastery", "Connection", "Presence", "Creativity"]
 
-    /// Rolling 7 days: quests done in a trait, plus half a point for each day it was in the Soul triangle.
-    func traitScores(_ today: String = BodyDate.today) -> [String: Double] {
-        var scores = Dictionary(uniqueKeysWithValues: Self.soulTraits.map { ($0, 0.0) })
-        for offset in 0..<7 {
-            let day = BodyDate.add(today, days: -offset)
-            for block in blocks(day) where block["done"] as? Bool == true {
-                if let trait = block["trait"] as? String, scores[trait] != nil { scores[trait]! += 1 }
-            }
-            for trait in dayMap[day]?["triangle"] as? [String] ?? [] where scores[trait] != nil { scores[trait]! += 0.5 }
+    /// The last 30 days' triangle ratings added up for each trait, and how many days they cover.
+    func lived(_ today: String = BodyDate.today) -> (points: [String: Int], days: Int) {
+        var points: [String: Int] = [:], days = 0
+        for offset in 0..<30 {
+            let traits = Triangle.read(dayMap[BodyDate.add(today, days: -offset)])
+            if !traits.isEmpty { days = offset + 1 }
+            points.merge(traits, uniquingKeysWith: +)
         }
-        return scores
+        // Today only counts once it's rated.
+        return (points, Triangle.read(dayMap[today]).isEmpty ? max(0, days - 1) : days)
     }
 
-    /// The weakest trait this week; ties rotate by date.
-    func weakestTrait(_ today: String = BodyDate.today, excluding: Set<String> = []) -> String? {
-        let scores = traitScores(today)
-        let offset = (Int(today.suffix(2)) ?? 0) % Self.soulTraits.count
-        let order = Self.soulTraits.indices.map { Self.soulTraits[($0 + offset) % Self.soulTraits.count] }
-            .filter { !excluding.contains($0) }
-        return order.reduce(order.first) { best, trait in
-            guard let best else { return trait }
-            return scores[trait, default: 0] < scores[best, default: 0] ? trait : best
+    /// The traits you said need work.
+    var weakSpots: Set<String> { Set(root["weakTraits"] as? [String] ?? []).intersection(Self.soulTraits) }
+
+    /// The traits to train, neediest first: the least in your triangles this month, then the least trained this week.
+    func trainingTraits(_ today: String = BodyDate.today) -> [String] {
+        var trained: [String: Int] = [:]
+        for offset in 0..<7 {
+            for block in blocks(BodyDate.add(today, days: -offset)) where block["done"] as? Bool == true {
+                if let trait = block["trait"] as? String { trained[trait, default: 0] += 1 }
+            }
         }
+        return SoulLogic.training(Self.soulTraits, weak: weakSpots, lived: lived(today).points, trained: trained, day: Int(today.suffix(2)) ?? 0)
+    }
+
+    /// Quests to offer, taking turns between the traits that need it.
+    func questIdeas(_ today: String = BodyDate.today) -> [SoulLogic.Quest] {
+        SoulLogic.deal(trainingTraits(today).map { trait in
+            questRotation(trait).map { SoulLogic.Quest(id: nil, name: $0.text, trait: trait, minutes: SoulLogic.minutes($0.size)) }
+        })
     }
 
     /// A trait's quests, longest-not-done first (never-done first), your own quests included. Each is (size, text).

@@ -52,10 +52,42 @@ final class NativeLog {
     var workouts: [[String: Any]] { root["workouts"] as? [[String: Any]] ?? [] }
     var liftingTarget: Int {
         let plan = root["plan"] as? [String: Any]
-        return min(7, max(1, plan?["workouts"] as? Int ?? 5))
+        return min(7, max(1, goal(.lifts).map { Int($0) } ?? plan?["workouts"] as? Int ?? 5))
     }
 
-    var foodTarget: Int {
+    // MARK: The year's goals
+
+    var yearGoals: YearGoals? { YearGoals(root) }
+    func goal(_ key: YearGoals.Key, on day: String = BodyDate.today) -> Double? { yearGoals?.value(key, on: day) }
+    var stepGoal: Double { max(1, goal(.steps) ?? BodyLogic.stepGoal) }
+    var sleepGoal: Double { max(1, goal(.sleep) ?? Double(BodyLogic.sleepGoal)) }
+    /// The next checkpoint, or the plan's goal in a year without any.
+    var weightGoal: Double {
+        yearGoals?.checkpoint(on: BodyDate.today)?.pounds ?? (root["plan"] as? [String: Any])?["goal"] as? Double ?? 200
+    }
+
+    @discardableResult
+    func changeGoals(_ change: (inout YearGoals) -> Void) -> Bool {
+        guard var goals = yearGoals else { return false }
+        change(&goals)
+        return update { root in
+            var all = root["yearGoals"] as? [String: Any] ?? [:]
+            all["body"] = (all["body"] as? [String: Any] ?? [:]).merging(goals.saved) { $1 }
+            root["yearGoals"] = all
+        }
+    }
+
+    /// The average weigh-in over seven days, `back` days ago.
+    func weekWeight(back: Int = 0) -> Double? {
+        let weights = root["weights"] as? [String: Double] ?? [:]
+        let found = (back ..< back + 7).compactMap { weights[BodyDate.add(BodyDate.today, days: -$0)] }
+        return found.isEmpty ? nil : found.reduce(0, +) / Double(found.count)
+    }
+
+    var foodTarget: Int { foodTarget(on: BodyDate.today) }
+
+    func foodTarget(on day: String) -> Int {
+        if let kcal = goal(.kcal, on: day), (1...100_000).contains(kcal) { return Int(kcal) }
         let plan = root["plan"] as? [String: Any] ?? [:]
         let maint = plan["maint"] as? Double ?? 3150
         let pace = plan["pace"] as? Double ?? 1.5

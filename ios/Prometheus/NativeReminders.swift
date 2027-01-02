@@ -2,7 +2,7 @@ import SwiftUI
 import UserNotifications
 
 // Local reminders only (no push): 8 AM plan/review, a check-in nudge every 3 waking hours with
-// four one-tap mood buttons, and 9 PM Close the day. Settings live in root["reminders"].
+// four one-tap mood buttons, and Close the day an hour before bed. Settings live in root["reminders"].
 
 enum Reminders {
     static let checkInCategory = "CHECKIN"
@@ -46,6 +46,15 @@ enum Reminders {
         case .denied: return false
         default: return (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         }
+    }
+
+    /// "Close the day" comes an hour before bed, when Today offers it. Moves the saved reminder there.
+    static func followBedtime(_ log: NativeLog) {
+        var settings = Settings(log.root["reminders"] as? [String: Any])
+        let minutes = DayPlan.windDown(log.root) % 1440
+        guard settings.closeMinutes != minutes, log.root["reminders"] != nil else { return }
+        settings.closeMinutes = minutes
+        if log.update({ $0["reminders"] = settings.dictionary }) { schedule(settings) }
     }
 
     /// Replaces every Prometheus reminder with the ones the settings ask for.
@@ -104,64 +113,4 @@ final class ReminderDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions { [.banner, .sound] }
-}
-
-/// Hero › Settings › Reminders.
-struct RemindersSettings: View {
-    let log: NativeLog
-    @State private var settings = Reminders.Settings(nil)
-    @State private var denied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            PSectionLabel(text: "Reminders")
-            toggle("Morning plan", isOn: $settings.morning, minutes: $settings.morningMinutes)
-            toggle("Check-in nudges", meta: "11 AM, 2, 5 and 8 PM · tap a mood", isOn: $settings.checkIns)
-            toggle("Close the day", isOn: $settings.close, minutes: $settings.closeMinutes)
-            if denied {
-                Text("Notifications are off for Prometheus. Turn them on in iPhone Settings › Notifications.")
-                    .font(.prometheusCaption).foregroundStyle(Palette.ember)
-            }
-        }
-        .onAppear { settings = Reminders.Settings(log.root["reminders"] as? [String: Any]) }
-    }
-
-    private func toggle(_ title: String, meta: String? = nil, isOn: Binding<Bool>, minutes: Binding<Int>? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle(isOn: Binding(get: { isOn.wrappedValue }, set: { on in
-                isOn.wrappedValue = on
-                save(askFirst: on)
-            })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.prometheusSmallSemibold)
-                    if let meta { Text(meta).font(.prometheusCaption).foregroundStyle(Palette.muted) }
-                }
-            }.tint(Palette.ember)
-            if let minutes, isOn.wrappedValue {
-                DatePicker("Time", selection: Binding(get: {
-                    Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: Date()) ?? Date()
-                }, set: { date in
-                    let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-                    minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-                    save(askFirst: false)
-                }), displayedComponents: .hourAndMinute)
-                .font(.prometheusSmall)
-            }
-        }
-        .padding(.vertical, 6)
-    }
-
-    private func save(askFirst: Bool) {
-        let next = settings
-        Task { @MainActor in
-            if askFirst, !(await Reminders.requestPermission()) {
-                denied = true
-                settings = Reminders.Settings(log.root["reminders"] as? [String: Any])
-                return
-            }
-            denied = false
-            log.update { $0["reminders"] = next.dictionary }
-            Reminders.schedule(next)
-        }
-    }
 }

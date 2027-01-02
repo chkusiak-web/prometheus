@@ -73,12 +73,6 @@ enum TaskStack {
         return .added(id)
     }
 
-    /// The stack once a plan is saved: every task that became one of the plan's blocks has left it.
-    static func unplaced(_ stack: [[String: Any]], plan: [[String: Any]]) -> [[String: Any]] {
-        let placed = Set(plan.compactMap(PlanMath.id))
-        return stack.filter { !placed.contains(id($0) ?? "") }
-    }
-
     static func remove(_ stack: inout [[String: Any]], id: String) {
         stack.removeAll { Self.id($0) == id }
     }
@@ -90,34 +84,9 @@ enum TaskStack {
                                     "start": start, "len": minutes(item), "done": false]
         let source = Source(item["source"])
         if let tag = source.tag, let value = source.value { block[tag] = value }
+        if let area = item["area"] as? String { block["area"] = area }
         // A training-week session remembers which one it is, so ticking it opens that workout.
         if source.kind == "workout", let session = source.value.flatMap(Int.init) { block["session"] = session }
         return block
-    }
-
-    /// First start at or after `from` (rounded up to the quarter hour) where `length` minutes
-    /// overlap no timed block. Nil when the day is full.
-    static func freeSlot(in blocks: [[String: Any]], length: Int, from: Int) -> Int? {
-        let first = (max(0, from) + PlanMath.step - 1) / PlanMath.step * PlanMath.step
-        let busy = blocks.compactMap { b in PlanMath.start(b).map { $0 ..< $0 + PlanMath.length(b) } }
-        guard first <= PlanMath.lastMinute - length else { return nil }
-        return stride(from: first, through: PlanMath.lastMinute - length, by: PlanMath.step).first { s in
-            !busy.contains { $0.overlaps(s ..< s + length) }
-        }
-    }
-
-    /// Takes task `id` off the stack and puts it on the day's blocks: at `minute` (snapped, later
-    /// blocks cascade), or in the next free slot from `from`. Returns false, changing nothing,
-    /// when the task is gone or the day has no room.
-    @discardableResult
-    static func place(_ stack: inout [[String: Any]], id: String, into blocks: inout [[String: Any]],
-                      at minute: Int? = nil, from: Int = 7 * 60) -> Bool {
-        guard let item = stack.first(where: { Self.id($0) == id }) else { return false }
-        let length = minutes(item)
-        guard let start = minute ?? freeSlot(in: blocks, length: length, from: from) else { return false }
-        blocks.append(block(from: item, start: PlanMath.snap(start)))
-        PlanMath.move(&blocks, id: id, to: start)
-        remove(&stack, id: id)
-        return true
     }
 }
